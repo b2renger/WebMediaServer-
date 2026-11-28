@@ -39,9 +39,9 @@ There are two ways to get a picture onto a screen:
 | Live supervision: source stopping and returning, tool relaunch, no orphan process | tested with the real ffmpeg and a fake mediasoup |
 | Page/server protocol for live sources (open, reconnect, close, no leak) | tested with a fake mediasoup and a fake WebRTC client |
 | Security: paths, command injection, cross-site requests, password | tested |
-| Real mediasoup: installs, its worker starts, the H.264 router answers | tested at every build on GitHub's machines: macOS (Apple Silicon) and Windows |
+| Real mediasoup: installs, its worker starts, the H.264 router answers | tested at every build on GitHub's machines: macOS (Apple Silicon and Intel) and Windows |
 | WebRTC with the real mediasoup, down to the picture on the pages | **not tested**; written and reviewed against mediasoup's documentation |
-| Desktop app: builds into installers; launched on the build machine, it starts its server, opens the admin window, and the server stops when the app is killed | tested at every build on GitHub's machines: macOS (Apple Silicon) and Windows |
+| Desktop app: builds into installers; launched on the build machine, it starts its server, opens the admin window, and the server stops when the app is killed | tested at every build on GitHub's machines: macOS (Apple Silicon and Intel) and Windows |
 | Desktop app: the control window (version, update check, progress, port, errors) | tested in Chromium with a stand-in for the app |
 | Desktop app on a real Mac or PC: installer, first-launch confirmation, firewall, updating from one version to the next | **not tested** |
 | RTSP from TouchDesigner | **not tested** with TouchDesigner (the ffmpeg command was checked by the reviewer against a minimal RTSP server) |
@@ -157,7 +157,7 @@ Keep a copy of the private key somewhere safe. If it is lost, apps already insta
 
 1. Set the same version number in `package.json` and in `desktop/src-tauri/tauri.conf.json` (the build refuses to go on if they differ), and push.
 2. On GitHub: **Actions → Desktop app → Run workflow**, tick **release**, run.
-3. When the three builds are done, a **draft** release named after the version is on the Releases page, with the installers and the update files. Try an installer.
+3. When the three builds are done, a **draft** release named after the version is on the Releases page, with the installers and the update files. Try an installer. The Intel Mac build takes about a quarter of an hour, because mediasoup's worker is compiled there; the other two take about five minutes.
 4. **Publish** the draft. From then on, installed apps find the new version. A draft is invisible to them.
 
 ### Building it yourself
@@ -171,7 +171,7 @@ npm install
 npm run build
 ```
 
-The installers land in `desktop/src-tauri/target/release/bundle`. `npm run build` first runs `scripts/stage.mjs`, which copies the Node runtime in use and the server into the app; `scripts/smoke.mjs` then checks that staged server.
+The installers land in `desktop/src-tauri/target/release/bundle`. `node scripts/app-test.mjs` launches the app just built and checks that its server starts, that the admin window opens, and that the server stops when the app is killed; GitHub runs it after every build. `npm run build` first runs `scripts/stage.mjs`, which copies the Node runtime in use and the server into the app; `scripts/smoke.mjs` then checks that staged server.
 
 ### Limits
 
