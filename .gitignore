@@ -1,0 +1,10 @@
+# Dependencies and build output
+node_modules/
+public/vendor/
+
+# Runtime data: uploaded videos, saved state and configurations
+data/
+
+# OS and editor files
+.DS_Store
+Thumbs.db

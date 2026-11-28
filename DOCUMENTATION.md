@@ -1,0 +1,331 @@
+# Fragmented Screen — documentation
+
+Version 0.4 (prototype). New in this version: OSC control, and the whole application in English. Version 0.3 added playlists, loop control and saved configurations. The code review of version 0.2 is in [REVIEW.md](REVIEW.md); what was added since has been tested but not independently reviewed.
+
+## 1. How it works
+
+A Node.js server, on the same local network as the devices, serves three pages:
+
+| Page | Address | Purpose |
+| --- | --- | --- |
+| Admin | `/admin` | upload videos, declare live sources, create screens, place frames, build playlists, save configurations |
+| Screen | `/s/<number>` | the page opened on each tablet or phone |
+| QR codes | `/qr` | printable sheet, one QR code per screen |
+
+```
+TouchDesigner ──RTSP/SRT (H.264)──→ ffmpeg (relay, no re-encoding) ──┐
+TouchDesigner ──NDI───────────────→ GStreamer (H.264 encoding) ──────┤→ mediasoup ──WebRTC──→ screen pages
+                                                                     │
+Video files (admin) ─────────────────────────────── HTTP ────────────┴──────────────────────→ screen pages
+                     server ──── live state (frames, sources) ──────────────────────────────→ screen pages
+TouchDesigner / show controller ──OSC (UDP)──→ server
+```
+
+There are two ways to get a picture onto a screen:
+
+- **File or playlist**: the page plays the files over HTTP and aligns its position on the server clock. The server does no encoding.
+- **Live source**: ffmpeg or GStreamer receives the stream and hands it to mediasoup, which redistributes it over WebRTC.
+
+## 2. What has been tested, and what has not
+
+| Item | Status |
+| --- | --- |
+| Files: upload, synchronised playback, frames, both modes, server restart, recovery after a playback error | tested in a browser (Chromium), simulated screens |
+| Playlists: right video, right position, no blank frame between videos, loop or hold on the last frame | tested in Chromium, two simulated screens |
+| Configurations: save, live reload, hand-edited file, faulty file rejected, load at startup | tested |
+| OSC: decoder, every command, malformed packets, bursts of 3000 messages, access rules | tested with a sender written for the tests, not with TouchDesigner |
+| ffmpeg: test pattern, SRT relay without re-encoding, RTP packets produced | tested with the real ffmpeg |
+| Live supervision: source stopping and returning, tool relaunch, no orphan process | tested with the real ffmpeg and a fake mediasoup |
+| Page/server protocol for live sources (open, reconnect, close, no leak) | tested with a fake mediasoup and a fake WebRTC client |
+| Security: paths, command injection, cross-site requests, password | tested |
+| Real mediasoup and WebRTC, down to the picture on the pages | **not tested** (mediasoup could not be installed in the development environment); written and reviewed against its documentation |
+| RTSP from TouchDesigner | **not tested** with TouchDesigner (the ffmpeg command was checked by the reviewer against a minimal RTSP server) |
+| NDI through GStreamer | **not tested**; elements and properties checked against the GStreamer documentation |
+| macOS and Windows | **not tested**: developed and tested on Linux |
+| Real phones and tablets, Wi-Fi | **not tested** |
+
+Suggested first run on a new machine: a video file, then the "Test pattern", then TouchDesigner.
+
+## 3. Installation
+
+### In every case
+
+1. Install Node.js 22 or later.
+2. In the project folder: `npm install`, then `npm start`.
+3. Open the "Admin" address printed in the terminal.
+
+`npm install` installs mediasoup (WebRTC) and qrcode (QR codes), and builds `public/vendor/mediasoup-client.js`. mediasoup downloads a ready-made binary for the machine; if none is available it compiles one, which needs Python and a compiler (on a Mac: the Xcode command line tools).
+
+Without `npm install`, `node server.js` still starts, with video files only and without QR codes.
+
+At startup the terminal says which tools were found; the admin repeats it at the bottom of the **Live sources** section.
+
+### Tools for live sources
+
+| Source | Tool to install on the server |
+| --- | --- |
+| TouchDesigner over RTSP or SRT, test pattern | **ffmpeg** |
+| NDI | **GStreamer** with the NDI plugin (gst-plugins-rs), and the NDI runtime (NDI Tools or SDK) |
+
+The server looks for `ffmpeg` and `gst-launch-1.0` in the PATH, then in the usual locations (Homebrew and the official GStreamer package on a Mac, `C:\gstreamer` on Windows). The `FFMPEG` and `GST_LAUNCH` variables give an exact path.
+
+To check the NDI plugin: `gst-inspect-1.0 ndisrc`. The plugin loads the NDI library at run time; if it cannot find it, give its folder in the `NDI_RUNTIME_DIR_V6` (or `NDI_RUNTIME_DIR_V5`) variable.
+
+Firewall on the server machine: allow Node.js and the `mediasoup-worker` program, or open the HTTP port (8080), ports 40000–40999 over UDP and TCP, and the OSC port (9000, UDP). If the firewall blocks WebRTC, screens show "No video link to the server (firewall?)".
+
+### Admin password
+
+By default anyone on the network can open the admin. To protect it, start the server with the `ADMIN_PASSWORD` variable. The browser then asks for a password (any user name). Screen pages stay open without a password. Over HTTP this password travels in clear text: it keeps the curious out, not an attacker.
+
+With a password set, OSC is only accepted from the addresses listed in `OSC_FROM`.
+
+## 4. On a Mac
+
+The server is the same code as on Windows. What changes is how the picture leaves TouchDesigner.
+
+- **TouchDesigner on a Mac**: the Video Stream Out TOP requires Windows and an Nvidia card, so there is no RTSP or SRT. That leaves **NDI**: an NDI Out TOP in TouchDesigner, and a source of kind "NDI" in the admin.
+- With NDI the server does the encoding. On a Mac it uses Apple's hardware encoder (VideoToolbox, the `vtenc_h264` element). Each NDI source costs one decode and one encode: how many can run at once depends on the machine. Start with one and watch the load.
+- **TouchDesigner on an Nvidia PC and the server on a Mac**: RTSP works, with only ffmpeg on the Mac.
+- Video files and playlists need no tool at all: that mode works on a Mac with nothing but Node.js.
+
+Typical Mac install: Node.js, then ffmpeg (for the test pattern) and GStreamer with its NDI plugin. It has not been checked whether the official GStreamer package for macOS already includes the NDI plugin: `gst-inspect-1.0 ndisrc` tells. If it is missing, it is built from gst-plugins-rs.
+
+## 5. Using it
+
+### Screens
+
+1. **Screens** section: enter a number, click **Add**.
+2. Scan each screen's QR code with the device you want (or print the `/qr` sheet).
+3. Tap each device once: the page goes full screen.
+4. Tick **Show numbers** to see which device is which.
+
+A green dot means a device is connected; its size in pixels is shown next to it and remembered. A screen with a lasting problem (unplayable video, no video link) reports it: the message appears on its line in the admin, after a ⚠.
+
+If the server has several network interfaces, choose under **Server address** the one on the devices' network: that address goes into the QR codes.
+
+On an iPhone, Safari offers no full screen for a page: use "Add to Home Screen" in the share menu, then open the page from that icon.
+
+Rehearsing on one computer: a browser opens at most six pages to the same server. Beyond that, use a second browser or a private window.
+
+Old devices: the screen page is written for old browsers, but this was not tried on old tablets. Check device by device, especially for live sources.
+
+### Videos
+
+**Videos** section: choose one or more files. Recommended format: MP4 with H.264. A file uploaded under a name already taken is renamed (`film (2).mp4`). The first page to play a video reports its duration to the server, so that every page loops at exactly the same rhythm.
+
+### Playlists
+
+**Playlists** section: enter a name, click **Create**, then add videos to the end. The arrows change the order. A playlist can be chosen anywhere a single video can: for the split image, or screen by screen.
+
+- Every screen plays the same video at the same moment: the position in the playlist is computed from the server clock, as for a single video.
+- The next video preloads in a second, hidden player: the transition shows no black frame. Two videos of a playlist may have different dimensions.
+- A playlist therefore uses two video decoders per device. On a device that only offers one, the page notices after a second and a half, releases the old video and loads the next: the transition then goes through a short black frame.
+- Durations are measured by the admin as soon as a video is uploaded. If the admin is not open, screens still move from one video to the next, report durations as they play, then fall into sync.
+
+### Loop
+
+The **Loop** box (**Playback** section) applies to single videos and to playlists. Unticked, playback runs to the end and holds the last frame; **Restart in sync** starts it again.
+
+### "Split image" mode
+
+One source for every screen. In the **Frames** section each screen has a numbered frame laid over the picture:
+
+- drag a frame to move it;
+- pull the round handle at its bottom right to resize it;
+- click a screen's number in the list to bring its frame to the front if it is hidden under another;
+- screens follow as you drag.
+
+A frame has the shape of its device (portrait, landscape). A grey frame belongs to a screen that is not connected.
+
+### "One content per screen" mode
+
+Each screen gets its own source, chosen in the screen list, and shows it full screen (the picture is cropped to fill).
+
+### Configurations
+
+A configuration holds everything set in the admin: the screens and their frames, each screen's source, the playlists, the live sources, the mode and the loop setting. It does not hold the videos.
+
+- **Save**: **Configurations** section, enter a name, click **Save current state**.
+- **Load**: the **Load** button applies the configuration live. The server does not restart, screens stay connected and switch at once. A live source whose address did not change is not interrupted. Playback starts again from the beginning, in sync.
+- **Files**: each configuration is a JSON file in `data/configs`. It can be edited by hand and then loaded; a faulty file is rejected as a whole and nothing changes. **Download** and **Import a file** move a configuration from one machine to another.
+- **At startup**: the `CONFIG` variable loads a configuration at launch, for example `CONFIG="Evening hall" npm start`.
+- If a video named by the configuration is missing on the server, the configuration still loads and the admin says so.
+- Screen numbers are kept: QR codes already handed out stay valid.
+
+## 6. OSC
+
+The server listens for OSC messages on UDP port 9000 (`OSC_PORT` to change it, `OSC_PORT=0` to turn it off). The **OSC** section of the admin shows the port, the address list and the last messages received, each with its outcome: that is the place to look when a cue does nothing.
+
+| Address | Value | Effect |
+| --- | --- | --- |
+| `/fs/scene` | name | loads a configuration (`/fs/config` is the same) |
+| `/fs/play` | name | plays a video, a playlist or a live source on every screen, from the beginning |
+| `/fs/stop` | | clears every screen |
+| `/fs/screen/3/play` | name | plays a media item on screen 3 only |
+| `/fs/screen/3/stop` | | clears screen 3 |
+| `/fs/screen/3/rect` | x y w | places the frame of screen 3 (fractions of the picture, 0 to 1; w optional) |
+| `/fs/screen/3/x`, `/y`, `/w` | number | a single coordinate of the frame |
+| `/fs/mode` | `mosaic` or `solo` (or 0 / 1) | split image, or one content per screen |
+| `/fs/loop` | 0 or 1 | loop playback |
+| `/fs/identify` | 0 or 1 | shows the numbers on the screens |
+| `/fs/restart` | | restarts playback in sync |
+
+- **Media names**: the name of a video (with or without its extension), of a playlist or of a live source, case-insensitive. To settle an ambiguity: `file:name`, `playlist:name` or `live:name`.
+- **`/fs/play`** follows the current mode: in split-image mode it changes the shared source; in one-content-per-screen mode it gives the media to every screen.
+- **`/fs/screen/N/play`** gives that screen its own start time: the others keep playing undisturbed. `/fs/restart` puts everyone back together. It shows in one-content-per-screen mode.
+- **Frames** can be animated continuously: a burst of 3000 messages in half a second was handled in testing. While frames keep moving the state is not written to disk; it is saved three seconds after the last message.
+- Numbers may be sent as integers, floats or booleans; addresses are case-insensitive; bundles are accepted.
+- **Who may send**: by default any device on the network. `OSC_FROM=192.168.1.20,192.168.1.21` restricts it to those addresses. With an admin password and no `OSC_FROM`, OSC is off.
+
+From TouchDesigner, with an OSC Out DAT pointed at the server's address and port 9000:
+
+```python
+op('oscout1').sendOSC('/fs/scene', ['Evening hall'])
+op('oscout1').sendOSC('/fs/play', ['Aurora.mp4'])
+op('oscout1').sendOSC('/fs/screen/3/rect', [0.25, 0.1, 0.3])
+```
+
+An OSC Out CHOP can drive the numeric addresses (frames, loop): it sends each channel under its channel name. Check the exact address it produces in the admin's OSC log.
+
+## 7. Live from TouchDesigner over RTSP or SRT (Windows, Nvidia card)
+
+TouchDesigner encodes with the graphics card; the server relays without re-encoding.
+
+Video Stream Out TOP settings:
+
+| Parameter | Value |
+| --- | --- |
+| Mode | RTSP Server (or SRT) |
+| Network Port / Stream Name | your choice, for example 554 and `wall` |
+| Video Codec | H.264 |
+| Profile | Baseline |
+| Max B-Frames | 0 |
+| Keyframe Interval | the frame rate (30 at 30 fps) |
+| Quality | one of the Low-Latency settings |
+
+In the admin, **Live sources** section: kind "TouchDesigner (RTSP / SRT)", a name, and the address, for example `rtsp://192.168.1.20:554/wall` or `srt://192.168.1.20:9494?mode=caller`.
+
+Why one keyframe per second: in this setup pages cannot ask TouchDesigner for a keyframe. A screen that joins waits for the next one.
+
+### Several sources
+
+One live source per line in the **Live sources** section.
+
+- In TouchDesigner: one Video Stream Out TOP per stream. They can share a port if each has a different Stream Name.
+- GeForce cards are limited to 8 simultaneous encodes; Quadro and RTX Pro cards have no such limit.
+- "One content per screen" mode: each screen picks its live source.
+- "Split image" mode: one source at a time.
+
+## 8. Live over NDI (Mac or Windows)
+
+**Live sources** section, kind "NDI", with the exact source name as NDI Studio Monitor shows it, for example `MACHINE (TouchDesigner)`. The name may only contain letters, digits, spaces and the characters `. _ ( ) - # & + , : @`.
+
+The server decodes NDI and encodes it to H.264 at 4 Mbit/s: VideoToolbox on a Mac, x264 (CPU) elsewhere. The `GST_ENCODER` variable replaces that part of the GStreamer pipeline. It must produce H.264 with no B-frames and one keyframe per second.
+
+## 9. What the server does when something breaks
+
+- **The source stops** (TouchDesigner closed, cable pulled): the live source shows "error" in the admin with the tool's message, and the server retries every 3 seconds. Screens keep the last picture.
+- **The source comes back**: the server relaunches the tool and screens reconnect by themselves. The picture returns at the next keyframe.
+- **The tool runs but sends nothing** for 20 seconds, or the stream freezes for 8 seconds: the tool is relaunched.
+- **A device loses Wi-Fi**: the page reconnects by itself, re-syncs its clock and resumes, even if file playback had stopped on an error. If the link to the server stays silent for 40 seconds, the page reopens it.
+- **A passing glitch** (a few seconds) is not displayed on the screen: a message only appears if it lasts more than 8 seconds.
+- **The state file is damaged** (power cut): it is set aside, and the server falls back to the backup made at the previous startup.
+- **The server restarts**: screens, frames, sources and device sizes are read back from `data/state.json`; pages reconnect by themselves.
+- **The server stops**: it also stops ffmpeg and GStreamer.
+- **The OSC port is taken** by another program: the admin says so, and the server tries again every 5 seconds.
+
+Live source statuses in the admin: `starting`, `waiting for the stream` (tool running, no picture yet), `live`, `error: …`.
+
+## 10. Sound
+
+This version is silent: files play muted (browsers refuse autoplay otherwise) and live sources carry video only.
+
+## 11. Sizing
+
+- **Server**: a single mediasoup process, on one core. Its documentation gives an order of magnitude of 500 streams served per core; 50 screens are far from that.
+- **Network**: count the source bitrate times the number of screens watching it. 50 screens at 4 Mbit/s make 200 Mbit/s: plan several Wi-Fi access points and a wired server.
+- **Resolution**: in split-image mode each screen shows only part of the picture. A frame covering a fifth of the width of a 4K source gets about 770 pixels across. Not every phone decodes 4K: check on the oldest devices.
+- **Files**: the server only serves the files; the load is low.
+
+## 12. Settings
+
+Environment variables, set before `npm start`:
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `PORT` | HTTP port | 8080 |
+| `HOST_IP` | server address, forced for QR codes and WebRTC (otherwise chosen in the admin) | first IPv4 found |
+| `BASE_URL` | full address written in the QR codes | `http://<address>:<port>` |
+| `ADMIN_PASSWORD` | admin password | none |
+| `OSC_PORT` | UDP port for OSC, 0 to disable | 9000 |
+| `OSC_FROM` | addresses allowed to send OSC, comma-separated | everyone |
+| `CONFIG` | configuration loaded at startup | none |
+| `FFMPEG` | path to ffmpeg | automatic search |
+| `GST_LAUNCH` | path to `gst-launch-1.0` | automatic search |
+| `FFMPEG_ENCODER` | encoder for the test pattern | libx264, 2 Mbit/s |
+| `GST_ENCODER` | encoder for NDI | `vtenc_h264` on a Mac, `x264enc` elsewhere |
+| `RTC_MIN_PORT`, `RTC_MAX_PORT` | WebRTC ports | 40000–40999 |
+| `MAX_UPLOAD_MB` | maximum size of an uploaded video | 4096 |
+| `DATA_DIR` | folder for videos, state and configurations | `./data` |
+
+## 13. Troubleshooting
+
+| Symptom | Where to look |
+| --- | --- |
+| The QR code opens nothing | the device is not on the same network, or the **Server address** chosen in the admin is the wrong one |
+| No QR codes in the admin | `npm install` was not run |
+| "Live sources disabled" in the admin | mediasoup is not installed (`npm install`) |
+| Live source in "error: ffmpeg not found" | install ffmpeg, or give its path in `FFMPEG` |
+| Live source in "error: source unreachable or stopped" | TouchDesigner is not sending, or the address is wrong |
+| Live source stuck on "waiting for the stream" | the tool receives nothing: wrong NDI name, source stopped |
+| Live source is "live" but screens are black | try the test pattern; then check Profile Baseline, B-Frames 0, Keyframe Interval |
+| "No video link to the server (firewall?)" | allow `mediasoup-worker` in the server's firewall; check the **Server address** |
+| "mediasoup-client missing" on a screen | run `npm run build` |
+| "This device cannot play H.264 over WebRTC" | browser without an H.264 decoder; try an up-to-date Chrome or Safari |
+| "Video cannot be played on this device" | format not supported by that browser; prefer MP4 H.264 |
+| A video does not start on a device | tap the screen once |
+| An OSC cue does nothing | look at the **OSC** section of the admin: the message appears there with the reason, or does not appear at all (wrong address or port, firewall) |
+| "OSC inactive" in the admin | the port is taken by another program, or OSC is restricted by `OSC_FROM` |
+| Screens go to sleep | turn off auto-lock on the devices (keeping them awake automatically requires HTTPS) |
+| Small offset between screens on a file | normal up to a few tens of milliseconds; **Restart in sync** realigns everything |
+| The admin keeps asking for a password | `ADMIN_PASSWORD` is set: enter that password |
+
+## 14. Limits of this version
+
+- The admin is open by default; the optional password travels in clear text (HTTP). OSC has no password, only a list of allowed addresses.
+- No sound.
+- Frames are placed by hand or over OSC; there is no built-in animation, and no rotation.
+- One source at a time in split-image mode.
+- HTTP only. Behind an HTTPS proxy, set `HOST_IP` and `BASE_URL`.
+- The server always announces a "Baseline" H.264 profile to browsers, whatever the real profile of the stream. Decoders play what arrives in practice, but Baseline on the TouchDesigner side remains the safest choice.
+
+## 15. The code
+
+| File | Contents |
+| --- | --- |
+| `server.js` | HTTP server, state, uploads, API, configurations, OSC commands |
+| `live.js` | mediasoup, launching and watching ffmpeg and GStreamer |
+| `osc.js` | OSC decoder and UDP listener |
+| `public/player.js` | common clock, synchronised playback, playlists, WebRTC reception |
+| `public/screen.html` | screen page: framing |
+| `public/admin.html` | admin interface |
+
+Main API (JSON; POST requests must carry `content-type: application/json`):
+
+| Method and path | Effect |
+| --- | --- |
+| `GET /api/state` | full state |
+| `GET /events` | live state stream (Server-Sent Events) |
+| `POST /api/screens` `{count}` | add screens |
+| `POST /api/screens/<id>` `{name, rect, source}` | change a screen |
+| `POST /api/settings` `{mode, mosaicSource, loop, identify, host, restart}` | playback settings |
+| `PUT /api/media/<name>` | upload a video (raw body) |
+| `POST /api/live` `{name, kind, url, ndiName}` | declare a live source (`kind`: `stream`, `ndi`, `test`) |
+| `POST /api/playlists` `{name}`, `POST /api/playlists/<id>` `{name, items}` | create a playlist, change its name or its list of videos |
+| `POST /api/configs` `{name}` | save the current configuration |
+| `POST /api/configs/load` `{name}` | load a configuration live |
+| `GET /api/configs/<name>.json`, `PUT /api/configs/<name>` | download, import |
+| `POST /api/screens/<id>/hello`, `/status` | calls made by screen pages (size, current problem) |
+| `DELETE /api/screens/<id>`, `/api/media/<name>`, `/api/live/<id>`, `/api/playlists/<id>`, `/api/configs/<name>` | delete |
+
+A source is written `{type: "file", id: "film.mp4"}`, `{type: "playlist", id: 2}` or `{type: "live", id: 1}`. A frame (`rect`) is written `{x, y, w}`: top-left corner and width, as fractions of the source picture.

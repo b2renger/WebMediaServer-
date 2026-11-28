@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fragmented Screen — admin</title>
+<style>
+  :root { color-scheme: dark; --bg: #14161a; --panel: #1e2127; --line: #333842; --text: #e8eaee; --dim: #9aa1ad; --accent: #5fd0a5; --warn: #f0a35e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 14px; display: grid; gap: 14px; }
+  h1 { font-size: 20px; margin: 4px 0; } h2 { font-size: 15px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button, select, input[type=text], input[type=number] { font: inherit; color: var(--text); background: #2a2e36; border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; min-height: 38px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.del { color: var(--warn); padding: 7px 12px; }
+  a { color: var(--accent); }
+  label { display: inline-flex; gap: 6px; align-items: center; }
+  [hidden] { display: none !important; }
+  .dim { color: var(--dim); font-size: 13px; }
+  #stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000 repeating-conic-gradient(#191b20 0 25%, #101216 0 50%) 0 0 / 32px 32px; border-radius: 6px; overflow: hidden; touch-action: none; user-select: none; }
+  #stage video { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .frame { position: absolute; z-index: 3; border: 2px solid var(--accent); background: rgba(95, 208, 165, .12); cursor: move; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; text-shadow: 0 0 6px #000; touch-action: none; }
+  .frame.off { border-color: var(--dim); background: rgba(154, 161, 173, .1); }
+  .frame i { position: absolute; right: -9px; bottom: -9px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); cursor: nwse-resize; }
+  .frame.off i { background: var(--dim); }
+  .frame.top { z-index: 4; box-shadow: 0 0 0 2px #fff; }
+  .num { cursor: pointer; }
+  .list { display: grid; gap: 8px; }
+  .item { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+  .item .grow { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+  .num { font-weight: 700; font-size: 18px; min-width: 2.2em; background: none; border: 0; padding: 0; text-align: left; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; } .dot.on { background: var(--accent); }
+  .qr { width: 56px; height: 56px; background: #fff; border-radius: 4px; }
+  #msg { color: var(--warn); min-height: 1.4em; }
+  .warn { color: var(--warn); font-size: 13px; }
+  #stage video + video { opacity: 0; }
+  .pl { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
+  .pl ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; counter-reset: n; }
+  .pl li { display: flex; gap: 6px; align-items: center; padding: 4px 6px; background: #252930; border-radius: 6px; counter-increment: n; }
+  .pl li::before { content: counter(n); color: var(--dim); min-width: 1.6em; font-variant-numeric: tabular-nums; }
+  .pl li .grow { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  button.mini { min-height: 30px; padding: 2px 9px; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2a3a35; color: var(--accent); }
+  .ok { color: var(--accent); font-size: 13px; }
+  table.osc { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 10px; }
+  table.osc th { text-align: left; color: var(--dim); font-weight: 600; }
+  table.osc th, table.osc td { padding: 5px 10px 5px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  table.osc td:first-child, .mono { font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
+  #oscLog .mono { white-space: normal; overflow-wrap: anywhere; }
+  @media (max-width: 560px) { table.osc td:first-child { white-space: normal; overflow-wrap: anywhere; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="row" style="justify-content: space-between">
+    <h1>Fragmented Screen</h1>
+    <a href="/qr" target="_blank">QR code sheet</a>
+  </div>
+  <div id="msg" role="status"></div>
+
+  <section>
+    <h2>Playback</h2>
+    <div class="row">
+      <label><input type="radio" name="mode" value="mosaic"> Split image</label>
+      <label><input type="radio" name="mode" value="solo"> One content per screen</label>
+      <label id="mosaicWrap">Source <select id="mosaicSource"></select></label>
+      <button id="restart">Restart in sync</button>
+      <label><input type="checkbox" id="loop"> Loop</label>
+      <label><input type="checkbox" id="identify"> Show numbers</label>
+      <label id="hostWrap">Server address <select id="host"></select></label>
+    </div>
+  </section>
+
+  <section id="stageSection">
+    <h2>Frames</h2>
+    <div id="stage"><video muted playsinline></video><video muted playsinline></video></div>
+    <div id="previewMsg" class="warn" role="status"></div>
+    <p class="dim">Drag a frame to move it, pull the round handle to resize it. Screens follow as you drag. Each frame has the shape of its device.</p>
+  </section>
+
+  <section>
+    <h2>Screens</h2>
+    <div class="row" style="margin-bottom: 10px">
+      <input type="number" id="count" value="1" min="1" max="100" style="width: 80px" aria-label="Number of screens to add">
+      <button id="addScreens">Add</button>
+      <span class="dim" id="onlineCount"></span>
+    </div>
+    <div class="list" id="screens"></div>
+  </section>
+
+  <section>
+    <h2>Videos</h2>
+    <div class="row" style="margin-bottom: 10px">
+      <input type="file" id="file" accept="video/mp4,video/webm,video/quicktime,.m4v" multiple aria-label="Videos to upload">
+      <span class="dim" id="progress"></span>
+    </div>
+    <div class="list" id="media"></div>
+    <p class="dim">Recommended format: MP4 with H.264, playable on every phone and tablet.</p>
+  </section>
+
+  <section>
+    <h2>Playlists</h2>
+    <div class="row" style="margin-bottom: 10px">
+      <input type="text" id="plName" placeholder="Playlist name" aria-label="Name of the new playlist" style="flex: 0 1 240px">
+      <button id="addPl">Create</button>
+    </div>
+    <div class="list" id="playlists"></div>
+    <p class="dim">A playlist plays several videos one after the other, then starts over if "Loop" is ticked. Pick it as a source, in place of a single video.</p>
+  </section>
+
+  <section>
+    <h2>Live sources (TouchDesigner, NDI)</h2>
+    <div class="row" style="margin-bottom: 10px" id="liveForm">
+      <input type="text" id="liveName" placeholder="Display name" aria-label="Name of the live source" style="width: 150px">
+      <select id="liveKind" aria-label="Kind of live source"><option value="stream">TouchDesigner (RTSP / SRT)</option><option value="ndi">NDI</option><option value="test">Test pattern</option></select>
+      <input type="text" id="liveAddr" placeholder="rtsp://192.168.1.20:554/tdvidstream" aria-label="RTSP or SRT address" style="flex: 1 1 200px">
+      <button id="addLive">Add</button>
+    </div>
+    <div class="list" id="live"></div>
+    <p class="dim" id="liveNote"></p>
+    <p class="dim" id="toolsNote"></p>
+  </section>
+
+  <section>
+    <h2>OSC</h2>
+    <p id="oscStatus"></p>
+    <div class="list" id="oscLog"></div>
+    <table class="osc">
+      <tr><th>Address</th><th>Value</th><th>Effect</th></tr>
+      <tr><td>/fs/scene</td><td>name</td><td>loads a configuration</td></tr>
+      <tr><td>/fs/play</td><td>name</td><td>plays a video, a playlist or a live source on every screen, from the beginning</td></tr>
+      <tr><td>/fs/stop</td><td></td><td>clears every screen</td></tr>
+      <tr><td>/fs/screen/3/play</td><td>name</td><td>plays a media item on screen 3 only</td></tr>
+      <tr><td>/fs/screen/3/stop</td><td></td><td>clears screen 3</td></tr>
+      <tr><td>/fs/screen/3/rect</td><td>x y w</td><td>places the frame of screen 3 (fractions of the picture, 0 to 1)</td></tr>
+      <tr><td>/fs/screen/3/x, /y, /w</td><td>number</td><td>a single coordinate of the frame</td></tr>
+      <tr><td>/fs/mode</td><td>mosaic or solo</td><td>split image, or one content per screen</td></tr>
+      <tr><td>/fs/loop</td><td>0 or 1</td><td>loop playback</td></tr>
+      <tr><td>/fs/identify</td><td>0 or 1</td><td>shows the numbers on the screens</td></tr>
+      <tr><td>/fs/restart</td><td></td><td>restarts playback in sync</td></tr>
+    </table>
+    <p class="dim">A media name is the name of a video (with or without its extension), of a playlist or of a live source. To settle an ambiguity: "file:name", "playlist:name" or "live:name".</p>
+  </section>
+
+  <section>
+    <h2>Configurations</h2>
+    <div class="row" style="margin-bottom: 10px">
+      <input type="text" id="cfgName" placeholder="Configuration name" aria-label="Name of the configuration to save" style="flex: 0 1 240px">
+      <button id="saveCfg">Save current state</button>
+      <label class="dim">Import a file <input type="file" id="cfgFile" accept="application/json,.json" aria-label="Configuration file to import"></label>
+    </div>
+    <div class="ok" id="cfgMsg" role="status"></div>
+    <div class="list" id="configs"></div>
+    <p class="dim">A configuration holds the screens and their frames, the chosen sources, the playlists, the live sources and the mode. It loads live: screens stay connected and switch at once. The videos themselves are not part of the configuration.</p>
+  </section>
+</main>
+
+<script src="/public/player.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const say = (t) => { $('msg').textContent = t || ''; };
+const call = (url, data, method) => Frag.post(url, data, method).then((r) => (say(''), r), (e) => say(e.message));
+const enc = (s) => (s ? s.type + ':' + s.id : '');
+const dec = (v) => { if (!v) return null; const i = v.indexOf(':'); const type = v.slice(0, i), id = v.slice(i + 1); return { type, id: type === 'file' ? id : +id }; };
+const clock = (sec) => { sec = Math.round(sec); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
+
+let st = null, dragging = null;
+// A setting clicked but not yet confirmed by the server: show it at once,
+// even if an older state arrives in the meantime.
+const pending = {};
+function setting(key, value) { pending[key] = { value, until: Date.now() + 2000 }; render(); call('/api/settings', { [key]: value }); }
+function cur(key) {
+  const p = pending[key];
+  if (p && (st[key] === p.value || Date.now() > p.until)) delete pending[key];
+  return pending[key] ? pending[key].value : st[key];
+}
+const cache = {};
+const stage = $('stage'), previews = [...stage.querySelectorAll('video')];
+const player = new Frag.Player(previews, (e) => { $('previewMsg').textContent = e ? 'Preview: ' + e : ''; });
+player.onChange = () => st && frames();
+
+function sourceOptions(select, value) {
+  select.replaceChildren(el('option', { value: '', textContent: '— none —' }));
+  for (const f of st.media) select.append(el('option', { value: 'file:' + f, textContent: f }));
+  for (const pl of st.playlists) select.append(el('option', { value: 'playlist:' + pl.id, textContent: `Playlist · ${pl.name} (${pl.items.length})` }));
+  for (const l of st.live) select.append(el('option', { value: 'live:' + l.id, textContent: 'Live · ' + l.name }));
+  select.value = value;
+}
+
+// Rebuilds a list only if its data changed and nobody is typing in it.
+function list(id, data, build) {
+  const key = JSON.stringify(data), box = $(id);
+  if (cache[id] === key || box.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;
+  cache[id] = key;
+  box.replaceChildren(...build());
+}
+
+function render() {
+  const mode = cur('mode');
+  for (const r of document.getElementsByName('mode')) r.checked = r.value === mode;
+  $('identify').checked = cur('identify');
+  $('loop').checked = cur('loop');
+  $('mosaicWrap').hidden = $('stageSection').hidden = mode !== 'mosaic';
+  if (document.activeElement !== $('mosaicSource')) sourceOptions($('mosaicSource'), enc(st.mosaicSource));
+  player.set(mode === 'mosaic' ? st.mosaicSource : null, st.startedAt, st.loop);
+  probe();
+  const host = $('host');
+  $('hostWrap').hidden = st.hostLocked || st.addresses.length < 2;
+  if (document.activeElement !== host) { host.replaceChildren(...st.addresses.map((a) => el('option', { value: a, textContent: a }))); host.value = st.host; }
+  const t = st.tools;
+  $('toolsNote').textContent = !t ? '' : 'Tools on the server: ffmpeg ' + (t.ffmpeg ? 'found' : 'missing (needed for TouchDesigner and the test pattern)')
+    + ' · GStreamer ' + (t.gst ? 'found' : 'missing') + ' · NDI plugin ' + (t.ndi ? 'found' : 'missing') + (t.gst && t.ndi ? '' : ' (needed for NDI only)') + ` · pages linked over WebRTC: ${st.rtc}`;
+  const troubled = st.screens.filter((s) => s.err).length;
+  $('onlineCount').textContent = `${st.screens.filter((s) => s.online).length} of ${st.screens.length} connected` + (troubled ? ` · ${troubled} with a problem` : '');
+  $('liveForm').hidden = !st.liveAvailable;
+  $('liveNote').textContent = st.liveAvailable
+    ? 'RTSP / SRT: Video Stream Out TOP in H.264, no B-frames, one keyframe per second, relayed without re-encoding. NDI: encoded on the server (the only option with TouchDesigner on a Mac).'
+    : 'Live sources disabled: run "npm install" on the server to install mediasoup.';
+  frames();
+
+  list('screens', [st.screens.map((s) => [s.id, s.name, s.online, s.vw, s.vh, enc(s.source), s.err]), st.media, st.live.map((l) => [l.id, l.name]), st.playlists.map((pl) => [pl.id, pl.name, pl.items.length]), mode, st.qrAvailable, st.baseUrl], () =>
+    st.screens.map((s) => {
+      const name = el('input', { type: 'text', value: s.name, placeholder: 'Name', style: 'width:150px', ariaLabel: 'Name of screen ' + s.id });
+      name.onchange = () => call('/api/screens/' + s.id, { name: name.value });
+      const src = el('select', { ariaLabel: 'Content of screen ' + s.id, hidden: mode !== 'solo' });
+      sourceOptions(src, enc(s.source));
+      src.onchange = () => call('/api/screens/' + s.id, { source: dec(src.value) });
+      const del = el('button', { className: 'del', textContent: '✕', ariaLabel: 'Delete screen ' + s.id });
+      del.onclick = () => confirm(`Delete screen ${s.id}?`) && call('/api/screens/' + s.id, null, 'DELETE');
+      const url = `${st.baseUrl}/s/${s.id}`;
+      const num = el('button', { className: 'num', textContent: s.id, title: 'Show this frame', ariaLabel: `Show the frame of screen ${s.id}` });
+      num.onclick = () => raise(s.id);
+      const kids = [el('span', { className: 'dot' + (s.online ? ' on' : '') }), num, name, src,
+        el('span', { className: 'grow dim' }, el('a', { href: url, target: '_blank', textContent: url }), s.vw ? ` · ${s.vw}×${s.vh}` : '', s.online > 1 ? ` · open on ${s.online} devices` : '')];
+      if (s.err) kids.push(el('span', { className: 'warn', textContent: '⚠ ' + s.err }));
+      if (st.qrAvailable) kids.push(el('img', { className: 'qr', src: `/api/qr/${s.id}.svg?${encodeURIComponent(st.baseUrl)}`, alt: 'QR code for screen ' + s.id }));
+      return el('div', { className: 'item' }, ...kids, del);
+    }));
+
+  list('media', [st.media, st.durations], () => st.media.map((f) => {
+    const del = el('button', { className: 'del', textContent: '✕', ariaLabel: 'Delete ' + f });
+    del.onclick = () => confirm(`Delete ${f}?`) && call('/api/media/' + encodeURIComponent(f), null, 'DELETE');
+    return el('div', { className: 'item' }, el('span', { className: 'grow', textContent: f }), el('span', { className: 'dim', textContent: st.durations[f] ? clock(st.durations[f]) : '' }), del);
+  }));
+
+  list('playlists', [st.playlists, st.media, st.durations], () => st.playlists.map((pl) => {
+    const put = (items) => call('/api/playlists/' + pl.id, { items });
+    const name = el('input', { type: 'text', value: pl.name, style: 'flex: 0 1 220px', ariaLabel: 'Playlist name' });
+    name.onchange = () => call('/api/playlists/' + pl.id, { name: name.value });
+    const del = el('button', { className: 'del', textContent: '✕', ariaLabel: 'Delete playlist ' + pl.name });
+    del.onclick = () => confirm(`Delete playlist ${pl.name}?`) && call('/api/playlists/' + pl.id, null, 'DELETE');
+    const total = pl.items.reduce((sum, f) => sum + (st.durations[f] || 0), 0);
+    const unknown = pl.items.some((f) => !st.durations[f]);
+    const rows = pl.items.map((f, i) => {
+      const move = (d) => { const a = [...pl.items]; [a[i], a[i + d]] = [a[i + d], a[i]]; put(a); };
+      const up = el('button', { className: 'mini', textContent: '↑', disabled: i === 0, ariaLabel: `Move ${f} up` });
+      const down = el('button', { className: 'mini', textContent: '↓', disabled: i === pl.items.length - 1, ariaLabel: `Move ${f} down` });
+      const rm = el('button', { className: 'mini del', textContent: '✕', ariaLabel: `Remove ${f} from the playlist` });
+      up.onclick = () => move(-1); down.onclick = () => move(1); rm.onclick = () => put(pl.items.filter((_, k) => k !== i));
+      return el('li', {}, el('span', { className: 'grow', textContent: f }), el('span', { className: 'dim', textContent: st.durations[f] ? clock(st.durations[f]) : '…' }), up, down, rm);
+    });
+    const pick = el('select', { ariaLabel: 'Video to add to ' + pl.name }, ...st.media.map((f) => el('option', { value: f, textContent: f })));
+    const add = el('button', { textContent: 'Add to the end', disabled: !st.media.length });
+    add.onclick = () => put([...pl.items, pick.value]);
+    return el('div', { className: 'pl' },
+      el('div', { className: 'row' }, name, el('span', { className: 'dim grow', style: 'flex: 1 1 auto', textContent: `${pl.items.length} video(s) · ${clock(total)}${unknown ? ' (measuring durations)' : ''}` }), del),
+      el('ol', {}, ...rows),
+      el('div', { className: 'row' }, pick, add));
+  }));
+
+  const o = st.osc;
+  $('oscStatus').textContent = o.active
+    ? `The server listens for OSC messages on UDP port ${o.port}` + (o.from.length ? `, from ${o.from.join(', ')}.` : ', from any device on the network.')
+    : `OSC inactive: ${o.why || 'starting…'}`;
+  $('oscStatus').className = o.active ? '' : 'warn';
+  list('oscLog', o.log.map((e) => [e.at, e.text, e.ok, e.note, e.n]), () => o.log.map((e) => el('div', { className: 'item' },
+    el('span', { className: 'dot' + (e.ok ? ' on' : ''), style: e.ok ? '' : 'background: var(--warn)' }),
+    el('span', { className: 'mono grow', textContent: e.text + (e.n > 1 ? `  ×${e.n}` : '') }),
+    el('span', { className: e.ok ? 'dim' : 'warn', textContent: e.note || (e.ok ? 'received' : '') }),
+    el('span', { className: 'dim', textContent: `${e.from} · ${new Date(e.at).toLocaleTimeString()}` }))));
+
+  list('configs', [st.configs, st.configName], () => st.configs.map((c) => {
+    const load = el('button', { textContent: 'Load' });
+    load.onclick = async () => {
+      if (!confirm(`Load configuration "${c.name}"? It replaces the current screens, sources, playlists and live sources.`)) return;
+      const r = await call('/api/configs/load', { name: c.name });
+      if (r) $('cfgMsg').textContent = `"${c.name}" loaded.` + (r.warnings.length ? ' Warning: ' + r.warnings.join('; ') + '.' : '');
+    };
+    const dl = el('a', { href: `/api/configs/${encodeURIComponent(c.name)}.json`, textContent: 'Download' });
+    const del = el('button', { className: 'del', textContent: '✕', ariaLabel: 'Delete configuration ' + c.name });
+    del.onclick = () => confirm(`Delete configuration "${c.name}"?`) && call('/api/configs/' + encodeURIComponent(c.name), null, 'DELETE');
+    const kids = [el('b', { textContent: c.name })];
+    if (c.name === st.configName) kids.push(el('span', { className: 'tag', textContent: 'last loaded' }));
+    return el('div', { className: 'item' }, ...kids, el('span', { className: 'grow dim', textContent: 'saved ' + new Date(c.savedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) }), load, dl, del);
+  }));
+
+  list('live', st.live.map((l) => [l.id, l.name, l.kind, l.url, l.ndiName, l.status]), () => st.live.map((l) => {
+    const del = el('button', { className: 'del', textContent: '✕', ariaLabel: 'Delete ' + l.name });
+    del.onclick = () => confirm(`Delete live source ${l.name}?`) && call('/api/live/' + l.id, null, 'DELETE');
+    return el('div', { className: 'item' }, el('span', { className: 'grow' }, el('b', { textContent: l.name }), ` · ${l.kind === 'ndi' ? l.ndiName : l.kind === 'stream' ? l.url : 'test pattern'} `, el('span', { className: 'dim', textContent: '· ' + l.status })), del);
+  }));
+}
+
+// ---------- frames ----------
+const frameEls = new Map();
+function srcAspect() { const v = player.video; return v.videoWidth ? v.videoWidth / v.videoHeight : 16 / 9; }
+
+function place(f, s) {
+  const dev = s.vw ? s.vh / s.vw : 9 / 16;            // shape of the device
+  f.style.left = s.rect.x * 100 + '%'; f.style.top = s.rect.y * 100 + '%';
+  f.style.width = s.rect.w * 100 + '%'; f.style.height = s.rect.w * dev * srcAspect() * 100 + '%';
+  f.classList.toggle('off', !s.online);
+}
+
+function frames() {
+  stage.style.aspectRatio = srcAspect();
+  const seen = new Set();
+  for (const s of st.screens) {
+    seen.add(s.id);
+    let f = frameEls.get(s.id);
+    if (!f) {
+      f = el('div', { className: 'frame' }, el('span', { textContent: s.id }), el('i'));
+      f.onpointerdown = (e) => startDrag(e, s.id, e.target.tagName === 'I');
+      frameEls.set(s.id, f); stage.append(f);
+    }
+    if (dragging?.id !== s.id) place(f, s);
+  }
+  for (const [id, f] of frameEls) if (!seen.has(id)) { f.remove(); frameEls.delete(id); }
+  if (dragging && !seen.has(dragging.id)) dragging = null;   // screen deleted elsewhere while it was being dragged
+}
+for (const v of previews) {
+  v.addEventListener('loadedmetadata', () => st && frames());
+  v.addEventListener('resize', () => st && frames());
+}
+
+// Durations: the admin measures the duration of each video that has none yet, so playlists
+// are synchronised from their very first play.
+const prober = document.createElement('video'); prober.preload = 'metadata'; prober.muted = true;
+const probed = new Set(); let probing = null;
+function probe() {
+  if (probing) return;
+  const f = st.media.find((m) => !st.durations[m] && !probed.has(m));
+  if (!f) return;
+  probing = f; probed.add(f);
+  const done = () => { clearTimeout(timer); prober.onloadedmetadata = prober.onerror = null; prober.removeAttribute('src'); prober.load(); probing = null; if (st) probe(); };
+  const timer = setTimeout(done, 15000);
+  prober.onerror = done;
+  prober.onloadedmetadata = () => {
+    const d = prober.duration;
+    (isFinite(d) && d > 0.2 ? Frag.post('/api/media-info', { name: f, duration: d }).catch(() => {}) : Promise.resolve()).then(done);
+  };
+  prober.src = '/media/' + encodeURIComponent(f);
+}
+
+// Brings a frame to the front: the one just touched, or the one whose number was clicked.
+function raise(id) {
+  for (const [k, f] of frameEls) f.classList.toggle('top', k === id);
+}
+
+function startDrag(e, id, resize) {
+  e.preventDefault();
+  raise(id);
+  const s = st.screens.find((x) => x.id === id), f = frameEls.get(id), box = stage.getBoundingClientRect();
+  if (!s || dragging) return;
+  dragging = { id, rect: { ...s.rect }, busy: false, again: false };
+  const x0 = e.clientX, y0 = e.clientY, r0 = { ...s.rect };
+  try { f.setPointerCapture(e.pointerId); } catch {}
+  // One request at a time: the latest position goes out as soon as the previous one has landed, in order.
+  const drag = dragging;
+  const send = () => {
+    if (drag.busy) { drag.again = true; return; }
+    drag.busy = true; drag.again = false;
+    Frag.post('/api/screens/' + id, { rect: { ...drag.rect } }).catch((err) => say(err.message))
+      .then(() => { drag.busy = false; if (drag.again) send(); });
+  };
+  f.onpointermove = (ev) => {
+    if (dragging !== drag) return;
+    const dx = (ev.clientX - x0) / box.width, dy = (ev.clientY - y0) / box.height;
+    const r = drag.rect;
+    if (resize) r.w = Math.min(4, Math.max(0.02, r0.w + dx));
+    else { r.x = Math.min(1, Math.max(0, r0.x + dx)); r.y = Math.min(1, Math.max(0, r0.y + dy)); }
+    place(f, { ...s, rect: r });
+    send();
+  };
+  f.onpointerup = f.onpointercancel = f.onlostpointercapture = () => {
+    f.onpointermove = f.onpointerup = f.onpointercancel = f.onlostpointercapture = null;
+    if (dragging !== drag) return;
+    send();
+    const now = st.screens.find((x) => x.id === id);   // the state may have been replaced during the gesture
+    if (now) now.rect = drag.rect;
+    dragging = null;
+  };
+}
+
+// ---------- actions ----------
+for (const r of document.getElementsByName('mode')) r.onchange = () => setting('mode', r.value);
+$('mosaicSource').onchange = (e) => call('/api/settings', { mosaicSource: dec(e.target.value) });
+$('restart').onclick = () => call('/api/settings', { restart: true });
+$('identify').onchange = (e) => setting('identify', e.target.checked);
+$('loop').onchange = (e) => setting('loop', e.target.checked);
+$('addPl').onclick = async () => { if (await call('/api/playlists', { name: $('plName').value })) $('plName').value = ''; };
+$('saveCfg').onclick = async () => {
+  const name = $('cfgName').value.trim();
+  if (!name) return say('Give the configuration a name.');
+  if (st.configs.some((c) => c.name === name) && !confirm(`Replace configuration "${name}"?`)) return;
+  if (await call('/api/configs', { name })) { $('cfgMsg').textContent = `"${name}" saved.`; $('cfgName').value = ''; }
+};
+$('cfgFile').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { return say(`${file.name}: not a readable JSON file.`); }
+  const name = file.name.replace(/\.json$/i, '');
+  if (await call('/api/configs/' + encodeURIComponent(name), data, 'PUT')) $('cfgMsg').textContent = `"${name}" imported. Click Load to apply it.`;
+};
+$('host').onchange = (e) => call('/api/settings', { host: e.target.value });
+// A list is not rebuilt while someone types in it: catch up when the field loses focus.
+document.addEventListener('focusout', () => setTimeout(() => st && render()));
+$('addScreens').onclick = () => call('/api/screens', { count: +$('count').value });
+$('liveKind').onchange = (e) => {
+  $('liveAddr').hidden = e.target.value === 'test';
+  $('liveAddr').placeholder = e.target.value === 'ndi' ? 'MACHINE (TouchDesigner)' : 'rtsp://192.168.1.20:554/tdvidstream';
+  $('liveAddr').ariaLabel = e.target.value === 'ndi' ? 'NDI source name' : 'RTSP or SRT address';
+};
+$('addLive').onclick = async () => {
+  const k = $('liveKind').value, a = $('liveAddr').value;
+  if (await call('/api/live', { name: $('liveName').value, kind: k, ndiName: a, url: a })) $('liveName').value = $('liveAddr').value = '';
+};
+
+$('file').onchange = async (e) => {
+  for (const file of e.target.files) {
+    await new Promise((done) => {          // XHR to get upload progress
+      const x = new XMLHttpRequest();
+      x.open('PUT', '/api/media/' + encodeURIComponent(file.name));
+      x.upload.onprogress = (p) => { $('progress').textContent = `${file.name}: ${Math.round(100 * p.loaded / p.total)}%`; };
+      x.onloadend = () => { say(x.status === 200 ? '' : `${file.name}: ${x.responseText || 'upload interrupted'}`); done(); };
+      x.send(file);
+    });
+  }
+  $('progress').textContent = ''; e.target.value = '';
+};
+
+Frag.syncClock().then(() => { Frag.connect('admin=1', (s) => { st = s; render(); }); setInterval(Frag.syncClock, 60000); });
+</script>
+</body>
+</html>

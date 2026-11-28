@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screen QR codes</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+  .card { border: 1px solid #999; border-radius: 8px; padding: 10px; text-align: center; break-inside: avoid; }
+  .card img { width: 100%; display: block; }
+  .card b { font-size: 26px; }
+  .card div { font-size: 11px; word-break: break-all; color: #444; }
+</style>
+</head>
+<body>
+<div id="grid"></div>
+<script>
+fetch('/api/state').then((r) => r.json()).then((st) => {
+  const grid = document.getElementById('grid');
+  for (const s of st.screens) {
+    const card = document.createElement('div'); card.className = 'card';
+    const b = document.createElement('b'); b.textContent = s.id + (s.name ? ' · ' + s.name : '');
+    const url = document.createElement('div'); url.textContent = `${st.baseUrl}/s/${s.id}`;
+    card.append(b);
+    if (st.qrAvailable) { const img = new Image(); img.src = `/api/qr/${s.id}.svg`; img.alt = ''; card.append(img); }
+    card.append(url); grid.append(card);
+  }
+});
+</script>
+</body>
+</html>

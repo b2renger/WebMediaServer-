@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Screen</title>
+<style>
+  /* cursor: pointer: without it iOS does not fire "click" on a page with no link or button */
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; cursor: pointer; }
+  video { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform .08s linear, width .08s linear, height .08s linear; }
+  #v1 { opacity: 0; }
+  #badge { z-index: 5; }
+  #badge { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: 700 28vmin/1 system-ui, -apple-system, sans-serif; text-shadow: 0 0 4vmin #000; pointer-events: none; }
+  #badge small { font: 400 4vmin/1.4 system-ui, -apple-system, sans-serif; opacity: .85; text-align: center; padding: 0 5vmin; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<video id="v0" muted playsinline></video>
+<video id="v1" muted playsinline></video>
+<div id="badge"><span id="num"></span><small id="msg">Connecting…</small></div>
+<script src="/public/player.js"></script>
+<script>
+// Deliberately old syntax, like player.js.
+var id = +location.pathname.split('/').pop();
+var vids = [document.getElementById('v0'), document.getElementById('v1')], badge = document.getElementById('badge'), num = document.getElementById('num'), msg = document.getElementById('msg');
+num.textContent = id;
+document.title = 'Screen ' + id;
+var st = null, err = '', errSince = 0, reported = '';
+var ERR_DELAY = 8000;                    // a passing glitch is not displayed in large type on a public screen
+var player = new Frag.Player(vids, function (e) {
+  if (e && !err) errSince = Date.now();
+  err = e;
+  render();
+});
+player.onChange = layout;
+
+// Each video element is framed from its own picture size: two videos of a playlist
+// may not have the same dimensions.
+function layout() { vids.forEach(place); }
+function place(v) {
+  var W = v.videoWidth, H = v.videoHeight, vw = innerWidth, vh = innerHeight;
+  if (!W || !H || !st || st.unknown) return;
+  var s, tx, ty;
+  if (st.mode === 'mosaic') {           // frame: x, y, w as fractions of the source picture
+    s = vw / (st.rect.w * W); tx = -st.rect.x * W * s; ty = -st.rect.y * H * s;
+  } else {                              // full screen, cropped to fill
+    s = Math.max(vw / W, vh / H); tx = (vw - W * s) / 2; ty = (vh - H * s) / 2;
+  }
+  v.style.width = W * s + 'px'; v.style.height = H * s + 'px';
+  v.style.transform = 'translate(' + tx + 'px,' + ty + 'px)';
+}
+
+function render() {
+  if (!st) return;
+  var source = st.unknown ? null : st.source;
+  player.set(source, st.startedAt || 0, st.loop);
+  layout();
+  var shown = err && Date.now() - errSince > ERR_DELAY ? err : '';
+  var idle = st.unknown ? 'Screen unknown to the server' : !source ? 'Waiting for content' : '';
+  msg.textContent = idle || shown;
+  num.hidden = !(st.identify || idle);   // the large number: identification, or a screen with no content
+  badge.hidden = !(st.identify || idle || shown);
+  if (!st.unknown && shown !== reported) {    // the problem also shows up in the admin
+    reported = shown;
+    Frag.post('/api/screens/' + id + '/status', { err: shown }).catch(function () { reported = null; });
+  }
+}
+setInterval(function () { if (err || reported) render(); }, 2000);
+
+var helloTimer;
+function hello() {
+  layout();
+  clearTimeout(helloTimer);             // during a rotation the size changes several times in a row
+  helloTimer = setTimeout(function () {
+    Frag.post('/api/screens/' + id + '/hello', { vw: innerWidth, vh: innerHeight }).catch(function () {});
+  }, 200);
+}
+addEventListener('resize', hello);
+vids.forEach(function (v) {
+  v.addEventListener('loadedmetadata', function () { place(v); });
+  v.addEventListener('resize', function () { place(v); });
+});
+
+// One tap: full screen + keep the screen awake (Wake Lock: HTTPS only).
+var lock = null;
+function keepAwake() {
+  if (!navigator.wakeLock) return;
+  navigator.wakeLock.request('screen').then(function (l) { lock = l; }, function () {});
+}
+var lastTap = 0;
+function tap() {
+  if (Date.now() - lastTap < 500) return;      // touchend then click: handle it once
+  lastTap = Date.now();
+  var el = document.documentElement, fs = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (fs && !(document.fullscreenElement || document.webkitFullscreenElement)) {
+    try { var r = fs.call(el); if (r && r.catch) r.catch(function () {}); } catch (e) { /* refused */ }
+  }
+  keepAwake();
+  // Restart playback if the browser had blocked it.
+  if (player.source && player.source.type === 'live') player.video.play().catch(function () {});
+  else player.tick();
+}
+document.addEventListener('click', tap);
+document.addEventListener('touchend', tap);
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState !== 'visible') return;
+  if (lock) keepAwake();                // the lock is released when the page goes to the background
+  Frag.syncClock();
+  player.tick();
+});
+
+Frag.syncClock().then(function () {
+  Frag.connect('screen=' + id, function (s) { st = s; render(); }, function () { reported = null; hello(); });
+  setInterval(Frag.syncClock, 60000);
+});
+</script>
+</body>
+</html>

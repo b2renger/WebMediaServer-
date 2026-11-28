@@ -1,0 +1,21 @@
+{
+  "name": "fragmented-screen",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Fragmented Screen: a Node.js server that plays videos (files, playlists, or live sources over WebRTC) on dozens of web pages, each showing its own fragment.",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node scripts/build.mjs",
+    "postinstall": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "esbuild": "^0.25.0",
+    "mediasoup": "^3.14.0",
+    "mediasoup-client": "^3.7.0",
+    "qrcode": "^1.5.4"
+  }
+}
