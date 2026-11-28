@@ -814,19 +814,20 @@ server.listen(PORT, '0.0.0.0', () => {
 });
 
 let stopping = false;
-async function shutdown() {
+async function shutdown(why) {
   if (stopping) return;
   stopping = true;
+  if (process.env.FS_DESKTOP) console.log(`Stopping: ${why}.`);
   clearTimeout(saveTimer); clearTimeout(rectSave);
   await save();
   live?.shutdown();
   process.exit(0);
 }
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, shutdown);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => shutdown('signal ' + sig));
 // Inside the desktop app, the app holds our standard input. "quit" on it, or its end (the app has gone,
 // even after a crash), stops the server cleanly: no ffmpeg or mediasoup process is left behind.
 if (process.env.FS_DESKTOP) {
-  process.stdin.on('data', (d) => { if (/\bquit\b/.test(String(d))) shutdown(); });
-  process.stdin.on('end', shutdown);
-  process.stdin.on('error', shutdown);
+  process.stdin.on('data', (d) => { if (/\bquit\b/.test(String(d))) shutdown('asked by the app'); });
+  process.stdin.on('end', () => shutdown('the app has gone (standard input ended)'));
+  process.stdin.on('error', (e) => shutdown('the app has gone (standard input: ' + e.message + ')'));
 }
