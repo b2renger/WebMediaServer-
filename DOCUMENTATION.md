@@ -1,6 +1,6 @@
 # Fragmented Screen — documentation
 
-Version 0.4 (prototype). New in this version: OSC control, and the whole application in English. Version 0.3 added playlists, loop control and saved configurations. The code review of version 0.2 is in [REVIEW.md](REVIEW.md); what was added since has been tested but not independently reviewed.
+Version 0.5 (prototype). New in this version: a fit setting (fill, fit, stretch) and a rotation for each screen. Version 0.4 added OSC control and put the whole application in English. Version 0.3 added playlists, loop control and saved configurations. The code review of version 0.2 is in [REVIEW.md](REVIEW.md); what was added since has been tested but not independently reviewed.
 
 ## 1. How it works
 
