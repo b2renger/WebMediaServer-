@@ -1,6 +1,6 @@
 {
   "name": "fragmented-screen",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Fragmented Screen: a Node.js server that plays videos (files, playlists, or live sources over WebRTC) on dozens of web pages, each showing its own fragment.",

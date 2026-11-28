@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The control window. The admin window shows the server's own pages and has no access to the app.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

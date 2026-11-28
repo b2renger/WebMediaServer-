@@ -810,14 +810,23 @@ server.listen(PORT, '0.0.0.0', () => {
   else console.log(`Live sources: enabled — ffmpeg ${live.tools.ffmpeg ? 'found' : 'MISSING'}, GStreamer ${live.tools.gst ? 'found' : 'missing'}, NDI plugin ${live.tools.ndi ? 'found' : 'missing'}.`);
   console.log(`QR codes: ${QR ? 'enabled' : 'disabled (run "npm install")'}.`);
   if (!osc.active && osc.why) console.log(`OSC: ${osc.why}.`);
+  if (process.env.FS_DESKTOP) console.log(`FS_READY ${PORT}`);          // read by the desktop app
 });
 
 let stopping = false;
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => {
+async function shutdown() {
   if (stopping) return;
   stopping = true;
   clearTimeout(saveTimer); clearTimeout(rectSave);
   await save();
   live?.shutdown();
   process.exit(0);
-});
+}
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, shutdown);
+// Inside the desktop app, the app holds our standard input. "quit" on it, or its end (the app has gone,
+// even after a crash), stops the server cleanly: no ffmpeg or mediasoup process is left behind.
+if (process.env.FS_DESKTOP) {
+  process.stdin.on('data', (d) => { if (/\bquit\b/.test(String(d))) shutdown(); });
+  process.stdin.on('end', shutdown);
+  process.stdin.on('error', shutdown);
+}

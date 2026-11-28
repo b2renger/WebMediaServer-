@@ -1,0 +1,114 @@
+# Builds the desktop app (the server in a window) for macOS and Windows.
+#
+#   - every push to main that touches the app or the server: build, test the packaged server, and keep the
+#     installers as artifacts of the run (Actions tab, the run, "Artifacts");
+#   - "Run workflow" with "release" ticked, or pushing a tag v<version>: also create a draft release
+#     named after the version in package.json, with the installers and the update files.
+#
+# The app can update itself only if the repository has the secrets TAURI_SIGNING_PRIVATE_KEY and
+# TAURI_UPDATER_PUBKEY (see DOCUMENTATION.md, "Desktop app"). Without them the build still works.
+name: Desktop app
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'desktop/**'
+      - 'public/**'
+      - 'scripts/**'
+      - '*.js'
+      - 'package.json'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Create a draft release for the version in package.json
+        type: boolean
+        default: false
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE: ${{ (github.event_name == 'workflow_dispatch' && inputs.release) || startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+            bundles: app,dmg
+          - name: macOS (Intel)
+            os: macos-15-intel
+            bundles: app,dmg
+          - name: Windows
+            os: windows-latest
+            bundles: nsis
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Install the server (builds the WebRTC client bundle)
+        run: npm install --no-audit --no-fund
+
+      - name: Install the Tauri command line
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Stage the Node runtime and the server
+        run: node desktop/scripts/stage.mjs
+
+      - name: Test the staged server
+        run: node desktop/scripts/smoke.mjs
+
+      - name: Updater configuration
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: node desktop/scripts/ci-config.mjs
+
+      - name: Check the tag against the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but package.json says $version."
+            exit 1
+          fi
+
+      - name: Build the app
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          args: --bundles ${{ matrix.bundles }} --config tauri.ci.conf.json
+          uploadWorkflowArtifacts: true
+          tagName: ${{ env.RELEASE == 'true' && 'v__VERSION__' || '' }}
+          releaseName: ${{ env.RELEASE == 'true' && 'Fragmented Screen v__VERSION__' || '' }}
+          releaseBody: |
+            Desktop app for macOS and Windows: the server in a window.
+            Installation notes, including the warning shown at first launch, are in DOCUMENTATION.md ("Desktop app").
+          releaseDraft: true
+          prerelease: false

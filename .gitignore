@@ -8,3 +8,11 @@ data/
 # OS and editor files
 .DS_Store
 Thumbs.db
+
+# Desktop app: build output and what scripts/stage.mjs prepares
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/binaries/
+desktop/src-tauri/server/
+desktop/tauri.ci.conf.json
