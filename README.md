@@ -1,6 +1,8 @@
+<img src="docs/icon.png" alt="" width="96" align="right">
+
 # Fragmented Screen
 
-A Node.js server that plays video on dozens of web pages (tablets, phones) on the local network, each page showing its own fragment. Runs on Windows and macOS.
+A media server that plays video on dozens of web pages (tablets, phones) on the local network, each page showing its own fragment. It runs with Node.js, or as a desktop app for macOS and Windows.
 
 - **Split image**: one source, each screen shows a frame of it; frames can be moved live from the admin page or over OSC.
 - **One content per screen**: each screen has its own source, full screen: cropped to fill, fitted with black bars, or stretched.
@@ -9,6 +11,7 @@ A Node.js server that plays video on dozens of web pages (tablets, phones) on th
 - **Configurations**: saved under a name, loaded live without restarting.
 - **OSC**: play any media, load a configuration or move frames from TouchDesigner or a show controller.
 - **QR codes**: one per screen, plus a printable sheet (`/qr`).
+- **Desktop app**: the server in a window, for macOS and Windows, with its version and a **Check for updates** button.
 
 ## Screenshots
 
@@ -38,12 +41,16 @@ The whole admin page, including videos, playlists, live sources and configuratio
 
 ## Getting started
 
+**With Node.js** (22 or later):
+
 ```
 npm install
 npm start
 ```
 
-Then open the "Admin" address printed in the terminal. Node.js 22 or later.
+Then open the "Admin" address printed in the terminal.
+
+**As a desktop app**: installers for macOS and Windows are built by GitHub from this repository. See "Desktop app" in the documentation for where to download them, the confirmation asked at first launch, and how updates work.
 
 For live sources: ffmpeg (RTSP, SRT, test pattern); GStreamer with the NDI plugin (NDI only).
 

@@ -44,7 +44,13 @@ fs.writeFileSync(path.join(server, 'package.json'), JSON.stringify({
   name: 'fragmented-screen-server', version: pkg.version, private: true, type: 'module', license: pkg.license,
   dependencies: { mediasoup: pkg.dependencies.mediasoup, qrcode: pkg.dependencies.qrcode },
 }, null, 2) + '\n');
-execSync('npm install --omit=dev --no-audit --no-fund --no-package-lock', { cwd: server, stdio: 'inherit' });
+// mediasoup's worker is a separate program that npm fetches ready-made or, failing that, compiles (many minutes).
+// The root "npm install" already has it: tell this second installation to leave it alone, and copy it below.
+const workerName = 'mediasoup-worker' + exe;
+const rootWorker = path.join(root, 'node_modules', 'mediasoup', 'worker', 'out', 'Release', workerName);
+const env = { ...process.env };
+if (fs.existsSync(rootWorker)) env.MEDIASOUP_WORKER_BIN = rootWorker;
+execSync('npm install --omit=dev --no-audit --no-fund --no-package-lock', { cwd: server, stdio: 'inherit', env });
 
 // ---------- 3. keep only what runs ----------
 const modules = path.join(server, 'node_modules');
@@ -52,9 +58,9 @@ fs.rmSync(path.join(modules, '.bin'), { recursive: true, force: true });
 fs.rmSync(path.join(modules, '.package-lock.json'), { force: true });
 // mediasoup: its worker is a separate program; npm fetched it ready-made (or built it). Its sources are not needed.
 const worker = path.join(modules, 'mediasoup', 'worker'), release = path.join(worker, 'out', 'Release');
-const workerName = 'mediasoup-worker' + exe;
-if (!fs.existsSync(path.join(release, workerName))) fail(`${workerName} not found in ${release}: the mediasoup installation did not produce its worker.`);
-const kept = fs.readFileSync(path.join(release, workerName));
+const builtWorker = [path.join(release, workerName), rootWorker].find((file) => fs.existsSync(file));
+if (!builtWorker) fail(`${workerName} not found: the mediasoup installation did not produce its worker.`);
+const kept = fs.readFileSync(builtWorker);
 fs.rmSync(worker, { recursive: true, force: true });
 fs.mkdirSync(release, { recursive: true });
 fs.writeFileSync(path.join(release, workerName), kept, { mode: 0o755 });

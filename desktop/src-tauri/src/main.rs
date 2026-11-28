@@ -120,6 +120,14 @@ fn settings_file(app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn saved_port(app: &AppHandle) -> u16 {
+    // FS_PORT, when set, wins over the port chosen in the control window (used by the build's own test).
+    if let Some(port) = std::env::var("FS_PORT")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|p| *p >= 1024)
+    {
+        return port;
+    }
     settings_file(app)
         .and_then(|file| fs::read_to_string(file).ok())
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())

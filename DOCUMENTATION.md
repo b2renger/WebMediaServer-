@@ -1,6 +1,6 @@
 # Fragmented Screen — documentation
 
-Version 0.5 (prototype). New in this version: a fit setting (fill, fit, stretch) and a rotation for each screen. Version 0.4 added OSC control and put the whole application in English. Version 0.3 added playlists, loop control and saved configurations. The code review of version 0.2 is in [REVIEW.md](REVIEW.md); what was added since has been tested but not independently reviewed.
+Version 0.6 (prototype). New in this version: a desktop app for macOS and Windows, with an updater, and an application icon. Version 0.5 added a fit setting (fill, fit, stretch) and a rotation for each screen. Version 0.4 added OSC control and put the whole application in English. Version 0.3 added playlists, loop control and saved configurations. The code review of version 0.2 is in [REVIEW.md](REVIEW.md); what was added since has been tested but not independently reviewed.
 
 ## 1. How it works
 
@@ -80,7 +80,102 @@ By default anyone on the network can open the admin. To protect it, start the se
 
 With a password set, OSC is only accepted from the addresses listed in `OSC_FROM`.
 
-## 4. On a Mac
+## 4. Desktop app (macOS and Windows)
+
+The desktop app is the same server in a window. Nothing else has to be installed to play video files: it carries its own Node.js runtime, the server and mediasoup. ffmpeg and GStreamer are not included; live sources need them installed as described above.
+
+It is built by GitHub from this repository, for Macs with Apple Silicon, Macs with an Intel processor, and Windows (64-bit).
+
+### Getting it
+
+- **Released versions**: the repository's **Releases** page. Take the `.dmg` marked `aarch64` for an Apple Silicon Mac, the `.dmg` marked `x64` for an Intel Mac, or the `-setup.exe` for Windows.
+- **Latest build, before any release**: the **Actions** tab, the latest green "Desktop app" run, **Artifacts** at the bottom of the page. GitHub only offers these downloads to signed-in users.
+
+### First launch
+
+The app is not signed with a paid developer certificate, so both systems ask for confirmation once.
+
+- **macOS**: opening the app is refused the first time. Open **System Settings → Privacy & Security**, scroll to the message about Fragmented Screen and click **Open Anyway**.
+- **Windows**: "Windows protected your PC" appears. Click **More info**, then **Run anyway**.
+- **Firewall**: when the system asks whether to allow incoming connections (for the app, for Node.js or for `mediasoup-worker`), allow them. Otherwise the tablets and phones cannot reach the server.
+
+### The two windows
+
+- **The control window** opens first: the version installed, **Check for updates**, the state of the server, its port, and the server's log (what `npm start` prints in a terminal). **Closing this window quits the app and stops the server.**
+- **The admin window** opens as soon as the server is ready. It is the admin page described in the rest of this document. It can be closed and reopened with **Open the admin**; **Open in the browser** shows the same page in the default browser.
+
+Screens connect exactly as with `npm start`: the QR codes carry the server's address on the network.
+
+![The control window: up to date on the left, an update available on the right](docs/screenshots/desktop-control.png)
+
+This picture was drawn in a browser with stand-in data; it is not a capture of the running app.
+
+### Port
+
+The server uses port 8080. If another program already has it, the server cannot start and the control window says so: type another port and click **Restart the server**. The choice is remembered. The port is part of every screen's address: after changing it, hand out the QR codes again.
+
+### Where the data is
+
+Videos, saved state and configurations are kept outside the app, so they survive updates and reinstalling:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/io.github.b2renger.fragmentedscreen/data` |
+| Windows | `%APPDATA%\io.github.b2renger.fragmentedscreen\data` |
+
+The exact path is the first line of the server log in the control window. The settings of section "Settings" are environment variables; the app hands its own environment to the server, so they still apply when the app is started from a terminal in which they are set.
+
+### Updates
+
+The control window shows the installed version. **Check for updates** asks GitHub whether the latest published release is newer; the app also asks quietly each time it starts, and only speaks up when there is something new. **Install and restart** downloads the new version, checks its signature, stops the server, installs, and starts the app again. Screens reconnect by themselves once the server is back.
+
+Updates are signed with a key that belongs to you. Until that key exists, builds work but cannot update themselves: the control window says so and offers the downloads page instead.
+
+**Creating the update key (once, on a computer with Node.js):**
+
+```
+cd desktop
+npm install
+npm run tauri signer generate -- -w ~/.tauri/fragmented-screen.key
+```
+
+This writes two files: the private key (`fragmented-screen.key`) and the public key (`fragmented-screen.key.pub`). Then, on GitHub, in the repository's **Settings → Secrets and variables → Actions**, create these repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | the whole content of the private key file |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the password typed when generating the key (leave the secret out if there was none) |
+| `TAURI_UPDATER_PUBKEY` | the whole content of the `.pub` file |
+
+Keep a copy of the private key somewhere safe. If it is lost, apps already installed can no longer be updated: they would need a build made with a new key, installed by hand. An app built before the key existed has to be replaced by hand once, for the same reason.
+
+### Publishing a new version
+
+1. Set the same version number in `package.json` and in `desktop/src-tauri/tauri.conf.json` (the build refuses to go on if they differ), and push.
+2. On GitHub: **Actions → Desktop app → Run workflow**, tick **release**, run.
+3. When the three builds are done, a **draft** release named after the version is on the Releases page, with the installers and the update files. Try an installer.
+4. **Publish** the draft. From then on, installed apps find the new version. A draft is invisible to them.
+
+### Building it yourself
+
+Needs Node.js 22, Rust, and the system's build tools (Xcode command line tools on a Mac; Microsoft C++ Build Tools and WebView2 on Windows).
+
+```
+npm install
+cd desktop
+npm install
+npm run build
+```
+
+The installers land in `desktop/src-tauri/target/release/bundle`. `npm run build` first runs `scripts/stage.mjs`, which copies the Node runtime in use and the server into the app; `scripts/smoke.mjs` then checks that staged server.
+
+### Limits
+
+- No developer certificates: the first-launch confirmations above. With an Apple Developer ID or a Windows certificate, Tauri can sign and notarise the builds; `hardenedRuntime` is off in `tauri.conf.json` and would have to be turned on, with entitlements for Node.js, for notarisation.
+- One copy of the app at a time: a second one finds the port taken.
+- ffmpeg and GStreamer are looked for in the PATH and in the usual places, as with `npm start`; on a Mac the app adds the Homebrew folders to the PATH it gives the server.
+
+## 5. On a Mac
 
 The server is the same code as on Windows. What changes is how the picture leaves TouchDesigner.
 
@@ -91,7 +186,7 @@ The server is the same code as on Windows. What changes is how the picture leave
 
 Typical Mac install: Node.js, then ffmpeg (for the test pattern) and GStreamer with its NDI plugin. It has not been checked whether the official GStreamer package for macOS already includes the NDI plugin: `gst-inspect-1.0 ndisrc` tells. If it is missing, it is built from gst-plugins-rs.
 
-## 5. Using it
+## 6. Using it
 
 ### Screens
 
@@ -187,7 +282,7 @@ A configuration holds everything set in the admin: the screens and their frames,
 - If a video named by the configuration is missing on the server, the configuration still loads and the admin says so.
 - Screen numbers are kept: QR codes already handed out stay valid.
 
-## 6. OSC
+## 7. OSC
 
 The server listens for OSC messages on UDP port 9000 (`OSC_PORT` to change it, `OSC_PORT=0` to turn it off). The **OSC** section of the admin shows the port, the address list and the last messages received, each with its outcome: that is the place to look when a cue does nothing.
 
@@ -227,7 +322,7 @@ op('oscout1').sendOSC('/fs/screen/3/rotate', [90])
 
 An OSC Out CHOP can drive the numeric addresses (frames, loop): it sends each channel under its channel name. Check the exact address it produces in the admin's OSC log.
 
-## 7. Live from TouchDesigner over RTSP or SRT (Windows, Nvidia card)
+## 8. Live from TouchDesigner over RTSP or SRT (Windows, Nvidia card)
 
 TouchDesigner encodes with the graphics card; the server relays without re-encoding.
 
@@ -256,13 +351,13 @@ One live source per line in the **Live sources** section.
 - "One content per screen" mode: each screen picks its live source.
 - "Split image" mode: one source at a time.
 
-## 8. Live over NDI (Mac or Windows)
+## 9. Live over NDI (Mac or Windows)
 
 **Live sources** section, kind "NDI", with the exact source name as NDI Studio Monitor shows it, for example `MACHINE (TouchDesigner)`. The name may only contain letters, digits, spaces and the characters `. _ ( ) - # & + , : @`.
 
 The server decodes NDI and encodes it to H.264 at 4 Mbit/s: VideoToolbox on a Mac, x264 (CPU) elsewhere. The `GST_ENCODER` variable replaces that part of the GStreamer pipeline. It must produce H.264 with no B-frames and one keyframe per second.
 
-## 9. What the server does when something breaks
+## 10. What the server does when something breaks
 
 - **The source stops** (TouchDesigner closed, cable pulled): the live source shows "error" in the admin with the tool's message, and the server retries every 3 seconds. Screens keep the last picture.
 - **The source comes back**: the server relaunches the tool and screens reconnect by themselves. The picture returns at the next keyframe.
@@ -276,20 +371,20 @@ The server decodes NDI and encodes it to H.264 at 4 Mbit/s: VideoToolbox on a Ma
 
 Live source statuses in the admin: `starting`, `waiting for the stream` (tool running, no picture yet), `live`, `error: …`.
 
-## 10. Sound
+## 11. Sound
 
 This version is silent: files play muted (browsers refuse autoplay otherwise) and live sources carry video only.
 
-## 11. Sizing
+## 12. Sizing
 
 - **Server**: a single mediasoup process, on one core. Its documentation gives an order of magnitude of 500 streams served per core; 50 screens are far from that.
 - **Network**: count the source bitrate times the number of screens watching it. 50 screens at 4 Mbit/s make 200 Mbit/s: plan several Wi-Fi access points and a wired server.
 - **Resolution**: in split-image mode each screen shows only part of the picture, enlarged to its own width. A frame covering a fifth of the width of a 4K source gets about 770 source pixels across, whatever the resolution of the device. Not every phone decodes 4K: check on the oldest devices.
 - **Files**: the server only serves the files; the load is low.
 
-## 12. Settings
+## 13. Settings
 
-Environment variables, set before `npm start`:
+Environment variables, set before `npm start` (in the desktop app: only the port can be changed from the control window; see "Desktop app"):
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -308,7 +403,7 @@ Environment variables, set before `npm start`:
 | `MAX_UPLOAD_MB` | maximum size of an uploaded video | 4096 |
 | `DATA_DIR` | folder for videos, state and configurations | `./data` |
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 | Symptom | Where to look |
 | --- | --- |
@@ -332,9 +427,12 @@ Environment variables, set before `npm start`:
 | "OSC inactive" in the admin | the port is taken by another program, or OSC is restricted by `OSC_FROM` |
 | Screens go to sleep | turn off auto-lock on the devices (keeping them awake automatically requires HTTPS) |
 | Small offset between screens on a file | normal up to a few tens of milliseconds; **Restart in sync** realigns everything |
+| Desktop app: "Stopped" and no admin window | the port is taken by another program: change it in the control window and restart the server |
+| Desktop app: macOS or Windows refuses to open it | see "First launch" in the "Desktop app" section |
+| Desktop app: "This build cannot update itself" | it was built without the update key: see "Updates" in the "Desktop app" section |
 | The admin keeps asking for a password | `ADMIN_PASSWORD` is set: enter that password |
 
-## 14. Limits of this version
+## 15. Limits of this version
 
 - The admin is open by default; the optional password travels in clear text (HTTP). OSC has no password, only a list of allowed addresses.
 - No sound.
@@ -344,7 +442,7 @@ Environment variables, set before `npm start`:
 - HTTP only. Behind an HTTPS proxy, set `HOST_IP` and `BASE_URL`.
 - The server always announces a "Baseline" H.264 profile to browsers, whatever the real profile of the stream. Decoders play what arrives in practice, but Baseline on the TouchDesigner side remains the safest choice.
 
-## 15. The code
+## 16. The code
 
 | File | Contents |
 | --- | --- |
@@ -354,6 +452,11 @@ Environment variables, set before `npm start`:
 | `public/player.js` | common clock, synchronised playback, playlists, WebRTC reception |
 | `public/screen.html` | screen page: framing, fit, rotation |
 | `public/admin.html` | admin interface |
+| `desktop/src-tauri/src/main.rs` | desktop app: starts and stops the server, windows, update check and install |
+| `desktop/ui/index.html` | desktop app: the control window |
+| `desktop/scripts/stage.mjs`, `smoke.mjs`, `ci-config.mjs` | desktop app: what goes into the package, its test, the updater settings of a build |
+| `desktop/icon/make_icon.py` | draws the icon in every size |
+| `.github/workflows/desktop.yml` | builds the installers on GitHub |
 
 Main API (JSON; POST requests must carry `content-type: application/json`):
 

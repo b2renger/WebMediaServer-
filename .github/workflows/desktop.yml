@@ -112,3 +112,15 @@ jobs:
             Installation notes, including the warning shown at first launch, are in DOCUMENTATION.md ("Desktop app").
           releaseDraft: true
           prerelease: false
+
+      - name: Test the built app
+        run: node desktop/scripts/app-test.mjs app-test-captures
+
+      - name: Keep the screen capture
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: screen-capture-${{ matrix.os }}
+          path: app-test-captures
+          if-no-files-found: ignore
