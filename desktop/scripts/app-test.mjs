@@ -1,6 +1,6 @@
 // Launches the app that was just built and checks, from the outside, that it does its job:
-// it starts the server it carries, the server answers with mediasoup loaded, and when the app
-// disappears the server stops by itself. Takes a picture of the screen on the way (best effort).
+// it starts the server it carries, the server answers with mediasoup loaded, the admin window opens
+// and loads its page, and when the app disappears the server stops by itself. Takes a picture of the screen on the way (best effort).
 //
 //   node desktop/scripts/app-test.mjs [folder for the screen capture]
 import { spawn, spawnSync } from 'node:child_process';
@@ -35,7 +35,16 @@ if (!state.qrAvailable) fail('the server runs, but without QR codes');
 if ((await fetch(base + '/admin')).status !== 200) fail('the admin page is not served');
 console.log(`app-test: the app started its server (mediasoup and QR codes available; ffmpeg ${state.tools && state.tools.ffmpeg ? 'found' : 'not found'} on this machine)`);
 
-// 2. a picture of the screen, for a look at the real windows
+// 2. the admin window: the app opens it once the server is ready, and the page in it connects to the server
+let admins = 0;
+for (let i = 0; i < 60 && !admins; i++) {
+  admins = (await (await fetch(base + '/api/state')).json()).admins || 0;
+  if (!admins) await sleep(1000);
+}
+if (!admins) fail('the admin window did not open, or its page did not load, within 60 seconds');
+console.log('app-test: the admin window opened and its page is connected to the server');
+
+// 3. a picture of the screen, for a look at the real windows
 if (shots) {
   await sleep(5000);
   fs.mkdirSync(shots, { recursive: true });
@@ -45,7 +54,7 @@ if (shots) {
   console.log(`app-test: screen capture ${fs.existsSync(file) ? 'saved' : 'not available (' + (r.error ? r.error.message : 'status ' + r.status) + ')'}`);
 }
 
-// 3. the app disappears without warning: its server must stop by itself, and free the port
+// 4. the app disappears without warning: its server must stop by itself, and free the port
 app.kill('SIGKILL');
 let stopped = false;
 for (let i = 0; i < 40 && !stopped; i++) { await sleep(500); stopped = !(await listening()); }

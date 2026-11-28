@@ -151,6 +151,7 @@ function adminView() {
     osc: { port: OSC_PORT, active: osc.active, why: osc.why, from: OSC_FROM, log: osc.log },
     baseUrl: baseUrl(), host: hostIp(), addresses: addresses(), hostLocked: !!(process.env.BASE_URL || process.env.HOST_IP),
     liveAvailable: !!live, qrAvailable: !!QR, media,
+    admins: [...clients.values()].filter((c) => !c.screenId).length,      // admin pages currently open
     tools: live ? { ffmpeg: !!live.tools.ffmpeg, gst: !!live.tools.gst, ndi: live.tools.ndi } : null,
     rtc: live ? live.counts().transports : 0,
     screens: state.screens.map((s) => ({ ...s, source: resolve(s.source), online: online[s.id] || 0, err: online[s.id] ? screenErr.get(s.id) || '' : '' })),

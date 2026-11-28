@@ -39,10 +39,14 @@ There are two ways to get a picture onto a screen:
 | Live supervision: source stopping and returning, tool relaunch, no orphan process | tested with the real ffmpeg and a fake mediasoup |
 | Page/server protocol for live sources (open, reconnect, close, no leak) | tested with a fake mediasoup and a fake WebRTC client |
 | Security: paths, command injection, cross-site requests, password | tested |
-| Real mediasoup and WebRTC, down to the picture on the pages | **not tested** (mediasoup could not be installed in the development environment); written and reviewed against its documentation |
+| Real mediasoup: installs, its worker starts, the H.264 router answers | tested at every build on GitHub's machines: macOS (Apple Silicon) and Windows |
+| WebRTC with the real mediasoup, down to the picture on the pages | **not tested**; written and reviewed against mediasoup's documentation |
+| Desktop app: builds into installers; launched on the build machine, it starts its server, opens the admin window, and the server stops when the app is killed | tested at every build on GitHub's machines: macOS (Apple Silicon) and Windows |
+| Desktop app: the control window (version, update check, progress, port, errors) | tested in Chromium with a stand-in for the app |
+| Desktop app on a real Mac or PC: installer, first-launch confirmation, firewall, updating from one version to the next | **not tested** |
 | RTSP from TouchDesigner | **not tested** with TouchDesigner (the ffmpeg command was checked by the reviewer against a minimal RTSP server) |
 | NDI through GStreamer | **not tested**; elements and properties checked against the GStreamer documentation |
-| macOS and Windows | **not tested**: developed and tested on Linux |
+| macOS and Windows | start-up only, on GitHub's machines (see above). Everything else was developed and tested on Linux |
 | Real phones and tablets, Wi-Fi | **not tested** |
 
 Suggested first run on a new machine: a video file, then the "Test pattern", then TouchDesigner.
