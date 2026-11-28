@@ -9,6 +9,32 @@ A Node.js server that plays video on dozens of web pages (tablets, phones) on th
 - **OSC**: play any media, load a configuration or move frames from TouchDesigner or a show controller.
 - **QR codes**: one per screen, plus a printable sheet (`/qr`).
 
+## Screenshots
+
+These come from a demo run with eight simulated devices (browser windows sized like phones and tablets), not from real hardware.
+
+**Admin page, split image.** One source, one movable frame per screen; each frame has the shape of its device.
+
+![Admin page in split-image mode, with eight frames placed over the source picture](docs/screenshots/admin-split-image.jpg)
+
+**What the screens show.** Each device's page, placed here at the position of its frame.
+
+![The eight screens, each showing its own fragment of the picture](docs/screenshots/screens.jpg)
+
+**One content per screen.** Each screen gets its own video, playlist or live source.
+
+![Admin page with a source selector on each screen row](docs/screenshots/admin-one-content-per-screen.png)
+
+**OSC.** The admin page lists the addresses and logs the last messages received.
+
+![OSC section of the admin page, with the message log and the address table](docs/screenshots/admin-osc.png)
+
+**On a phone.** The same admin page at phone width.
+
+<img src="docs/screenshots/admin-phone.jpg" alt="Admin page on a phone" width="320">
+
+The whole admin page, including videos, playlists, live sources and configurations: [full-page screenshot](docs/screenshots/admin-full-page.jpg).
+
 ## Getting started
 
 ```
