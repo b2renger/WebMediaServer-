@@ -17,5 +17,10 @@
     "mediasoup": "^3.14.0",
     "mediasoup-client": "^3.7.0",
     "qrcode": "^1.5.4"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/b2renger/WebMediaServer.git"
   }
 }

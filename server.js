@@ -412,6 +412,17 @@ async function route(req, res) {
     if (p === '/admin') { admin(req); return sendFile(req, res, PUB, 'admin.html'); }
     if (p === '/qr') { admin(req); return sendFile(req, res, PUB, 'qr.html'); }
     if (/^\/s\/\d+$/.test(p)) return sendFile(req, res, PUB, 'screen.html');
+    if ((m = /^\/s\/(\d+)\/manifest\.webmanifest$/.exec(p))) {
+      // Web app manifest, one per screen: a page added to the home screen opens without browser bars.
+      const s = state.screens.find((x) => x.id === +m[1]);
+      const name = 'Screen ' + m[1] + (s && s.name ? ' · ' + s.name : '');
+      res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-store' });
+      return res.end(JSON.stringify({
+        name, short_name: 'Screen ' + m[1], start_url: '/s/' + m[1], scope: '/', display: 'fullscreen',
+        background_color: '#000000', theme_color: '#000000',
+        icons: [192, 512].map((n) => ({ src: `/public/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })),
+      }));
+    }
     if (p.startsWith('/public/')) return sendFile(req, res, PUB, p.slice(8));
     if (p.startsWith('/media/')) return sendFile(req, res, MEDIA, p.slice(7));
     if (p === '/api/time') return json(res, { now: Date.now() });

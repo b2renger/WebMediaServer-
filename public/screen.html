@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="/public/icon-192.png">
 <title>Screen</title>
 <style>
   /* cursor: pointer: without it iOS does not fire "click" on a page with no link or button */
@@ -14,6 +17,7 @@
   #badge { z-index: 5; }
   #badge { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: 700 28vmin/1 system-ui, -apple-system, sans-serif; text-shadow: 0 0 4vmin #000; pointer-events: none; }
   #badge small { font: 400 4vmin/1.4 system-ui, -apple-system, sans-serif; opacity: .85; text-align: center; padding: 0 5vmin; }
+  #hint { position: fixed; left: 50%; bottom: 6vmin; transform: translateX(-50%); z-index: 6; max-width: 86vw; padding: 2.2vmin 4vmin; border-radius: 99px; background: rgba(0, 0, 0, .7); color: #fff; font: 500 3.6vmin/1.3 system-ui, -apple-system, sans-serif; text-align: center; pointer-events: none; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -21,6 +25,7 @@
 <video id="v0" muted playsinline></video>
 <video id="v1" muted playsinline></video>
 <div id="badge"><span id="num"></span><small id="msg">Connecting…</small></div>
+<div id="hint" hidden></div>
 <script src="/public/player.js"></script>
 <script>
 // Deliberately old syntax, like player.js.
@@ -90,8 +95,21 @@ function keepAwake() {
   if (!navigator.wakeLock) return;
   navigator.wakeLock.request('screen').then(function (l) { lock = l; }, function () {});
 }
+// A browser never goes full screen by itself when a page opens: it takes a tap. Say so, briefly.
+// On an iPhone the page cannot go full screen at all; opened from the home screen, it has no browser bars.
+var hint = document.getElementById('hint'), root = document.documentElement;
+var canFull = !!(root.requestFullscreen || root.webkitRequestFullscreen);
+var standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches);
+var link = document.createElement('link'); link.rel = 'manifest'; link.href = '/s/' + id + '/manifest.webmanifest'; document.head.appendChild(link);
+if (!standalone) {
+  hint.textContent = canFull ? 'Tap for full screen' : 'For full screen: Share, then "Add to Home Screen"';
+  hint.hidden = false;
+  setTimeout(function () { hint.hidden = true; }, 20000);
+}
+
 var lastTap = 0;
 function tap() {
+  hint.hidden = true;
   if (Date.now() - lastTap < 500) return;      // touchend then click: handle it once
   lastTap = Date.now();
   var el = document.documentElement, fs = el.requestFullscreen || el.webkitRequestFullscreen;

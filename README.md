@@ -21,3 +21,7 @@ Then open the "Admin" address printed in the terminal. Node.js 22 or later.
 For live sources: ffmpeg (RTSP, SRT, test pattern); GStreamer with the NDI plugin (NDI only).
 
 Full documentation, including what has and has not been tested: [DOCUMENTATION.md](DOCUMENTATION.md). Code review notes: [REVIEW.md](REVIEW.md).
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
