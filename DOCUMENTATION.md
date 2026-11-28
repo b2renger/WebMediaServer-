@@ -33,6 +33,7 @@ There are two ways to get a picture onto a screen:
 | Files: upload, synchronised playback, frames, both modes, server restart, recovery after a playback error | tested in a browser (Chromium), simulated screens |
 | Playlists: right video, right position, no blank frame between videos, loop or hold on the last frame | tested in Chromium, two simulated screens |
 | Configurations: save, live reload, hand-edited file, faulty file rejected, load at startup | tested |
+| Fit (fill, fit, stretch) and rotation: picture position and size, orientation checked on the pixels of a four-colour video, admin, OSC, configurations, state saved by an older version | tested in Chromium, simulated screens |
 | OSC: decoder, every command, malformed packets, bursts of 3000 messages, access rules | tested with a sender written for the tests, not with TouchDesigner |
 | ffmpeg: test pattern, SRT relay without re-encoding, RTP packets produced | tested with the real ffmpeg |
 | Live supervision: source stopping and returning, tool relaunch, no orphan process | tested with the real ffmpeg and a fake mediasoup |
@@ -142,15 +143,42 @@ One source for every screen. In the **Frames** section each screen has a numbere
 - click a screen's number in the list to bring its frame to the front if it is hidden under another;
 - screens follow as you drag.
 
-A frame has the shape of its device (portrait, landscape). A grey frame belongs to a screen that is not connected.
+A frame has the shape of its device (portrait, landscape), turned if the screen has a rotation. A grey frame belongs to a screen that is not connected. See "Picture size, fit and orientation" below for what each screen shows exactly.
 
 ### "One content per screen" mode
 
-Each screen gets its own source, chosen in the screen list, and shows it full screen (the picture is cropped to fill).
+Each screen gets its own source, chosen in the screen list, and shows it full screen. Next to the source, a second list sets how the picture sits on that screen: **Fill** (the default, cropped to cover the screen), **Fit** (whole picture, black bars) or **Stretch**.
+
+### Picture size, fit and orientation
+
+**Resolutions.** Nothing is set in pixels. A frame is stored as fractions of the source picture, and each screen page reports the size of its window to the server (the admin shows it next to the screen's address, in CSS pixels). Only the shape of the window matters: a phone and a tablet of the same proportions behave the same. Every device receives the whole source and does its own cropping, so sharpness depends on the source: see "Sizing".
+
+**Split image.** The frame's width fills the screen's width. The frame's height is not a setting: it follows the shape of the screen, so the picture is never distorted and there are no black bars. Where a frame runs past the edge of the picture, the screen shows black. Fill, Fit and Stretch do not apply here: the frame already has the exact shape of the screen.
+
+**One content per screen.** The list next to each screen's source decides:
+
+| Setting | What the screen shows | Typical use |
+| --- | --- | --- |
+| Fill (default) | the picture enlarged until it covers the screen, centred; what overflows is cropped | content made for that shape, or where losing the edges does not matter |
+| Fit | the whole picture, centred, with black bars on two sides | content that must be seen whole, such as text or a logo |
+| Stretch | the whole picture, distorted to the shape of the screen | abstract content, colours, patterns |
+
+For example, a 16:9 video on a phone held upright (390 × 844): Fill shows about a quarter of the picture's width; Fit shows all of it in a band 219 pixels high, with black above and below. A portrait screen is best served by a portrait video, and since each screen has its own source, that is only a matter of choosing the right file.
+
+**Portrait and landscape.** When a device is turned and its browser follows, the page reports its new size at once:
+
+- in one-content-per-screen mode the picture is laid out again for the new shape, with the same setting;
+- in split-image mode the frame changes shape in the admin. It keeps its top-left corner and its width, so it now covers a different part of the picture: move or resize it.
+
+**Rotation.** Each screen has a rotation: none, 90°, 180° or 270°, clockwise. It is for a device whose browser does not turn with it: mounted sideways or upside down with rotation locked, or running in a kiosk app. It applies in both modes. Everything on the page turns together: the picture, the screen's number and its messages. With a quarter turn the screen counts as having the turned shape: its frame in the admin goes from landscape to portrait (or back), and Fill, Fit and Stretch work on that shape. The simplest way to choose is to tick **Show numbers** and pick the value that makes the number read upright.
+
+Fit and rotation are saved with the screens, are part of configurations, and can be set over OSC (`/fs/screen/3/fit`, `/fs/screen/3/rotate`).
+
+**What the server does not know.** It knows the shape of each screen, not its physical size or where it hangs. A phone and a tablet given frames of the same width show the same slice of the picture at different real sizes. For a picture that reads as continuous across devices of different sizes, give each frame a width in proportion to the real width of its screen, and leave gaps between frames in proportion to the gaps between the devices, bezels included. A frame cannot be tilted to an arbitrary angle.
 
 ### Configurations
 
-A configuration holds everything set in the admin: the screens and their frames, each screen's source, the playlists, the live sources, the mode and the loop setting. It does not hold the videos.
+A configuration holds everything set in the admin: the screens and their frames, each screen's source, fit and rotation, the playlists, the live sources, the mode and the loop setting. It does not hold the videos.
 
 - **Save**: **Configurations** section, enter a name, click **Save current state**.
 - **Load**: the **Load** button applies the configuration live. The server does not restart, screens stay connected and switch at once. A live source whose address did not change is not interrupted. Playback starts again from the beginning, in sync.
@@ -172,6 +200,8 @@ The server listens for OSC messages on UDP port 9000 (`OSC_PORT` to change it, `
 | `/fs/screen/3/stop` | | clears screen 3 |
 | `/fs/screen/3/rect` | x y w | places the frame of screen 3 (fractions of the picture, 0 to 1; w optional) |
 | `/fs/screen/3/x`, `/y`, `/w` | number | a single coordinate of the frame |
+| `/fs/screen/3/fit` | `fill`, `fit` or `stretch` | how screen 3 shows its own content (`cover` and `contain` are accepted for `fill` and `fit`) |
+| `/fs/screen/3/rotate` | 0, 90, 180 or 270 | turns the picture of screen 3 clockwise (-90 is the same as 270) |
 | `/fs/mode` | `mosaic` or `solo` (or 0 / 1) | split image, or one content per screen |
 | `/fs/loop` | 0 or 1 | loop playback |
 | `/fs/identify` | 0 or 1 | shows the numbers on the screens |
@@ -180,6 +210,7 @@ The server listens for OSC messages on UDP port 9000 (`OSC_PORT` to change it, `
 - **Media names**: the name of a video (with or without its extension), of a playlist or of a live source, case-insensitive. To settle an ambiguity: `file:name`, `playlist:name` or `live:name`.
 - **`/fs/play`** follows the current mode: in split-image mode it changes the shared source; in one-content-per-screen mode it gives the media to every screen.
 - **`/fs/screen/N/play`** gives that screen its own start time: the others keep playing undisturbed. `/fs/restart` puts everyone back together. It shows in one-content-per-screen mode.
+- **`/fs/screen/N/fit`** is stored at once but only shows in one-content-per-screen mode; **`/fs/screen/N/rotate`** applies in both modes. A value outside the list is refused and changes nothing.
 - **Frames** can be animated continuously: a burst of 3000 messages in half a second was handled in testing. While frames keep moving the state is not written to disk; it is saved three seconds after the last message.
 - Numbers may be sent as integers, floats or booleans; addresses are case-insensitive; bundles are accepted.
 - **Who may send**: by default any device on the network. `OSC_FROM=192.168.1.20,192.168.1.21` restricts it to those addresses. With an admin password and no `OSC_FROM`, OSC is off.
@@ -190,6 +221,8 @@ From TouchDesigner, with an OSC Out DAT pointed at the server's address and port
 op('oscout1').sendOSC('/fs/scene', ['Evening hall'])
 op('oscout1').sendOSC('/fs/play', ['Aurora.mp4'])
 op('oscout1').sendOSC('/fs/screen/3/rect', [0.25, 0.1, 0.3])
+op('oscout1').sendOSC('/fs/screen/3/fit', ['fit'])
+op('oscout1').sendOSC('/fs/screen/3/rotate', [90])
 ```
 
 An OSC Out CHOP can drive the numeric addresses (frames, loop): it sends each channel under its channel name. Check the exact address it produces in the admin's OSC log.
@@ -251,7 +284,7 @@ This version is silent: files play muted (browsers refuse autoplay otherwise) an
 
 - **Server**: a single mediasoup process, on one core. Its documentation gives an order of magnitude of 500 streams served per core; 50 screens are far from that.
 - **Network**: count the source bitrate times the number of screens watching it. 50 screens at 4 Mbit/s make 200 Mbit/s: plan several Wi-Fi access points and a wired server.
-- **Resolution**: in split-image mode each screen shows only part of the picture. A frame covering a fifth of the width of a 4K source gets about 770 pixels across. Not every phone decodes 4K: check on the oldest devices.
+- **Resolution**: in split-image mode each screen shows only part of the picture, enlarged to its own width. A frame covering a fifth of the width of a 4K source gets about 770 source pixels across, whatever the resolution of the device. Not every phone decodes 4K: check on the oldest devices.
 - **Files**: the server only serves the files; the load is low.
 
 ## 12. Settings
@@ -292,6 +325,9 @@ Environment variables, set before `npm start`:
 | "Video cannot be played on this device" | format not supported by that browser; prefer MP4 H.264 |
 | A video does not start on a device | tap the screen once |
 | The page does not go full screen after scanning the QR code | tap it once; on an iPhone, use "Add to Home Screen" |
+| The picture is sideways or upside down on a screen | set that screen's rotation in the admin's screen list |
+| A screen shows only the middle of its video, or black bars around it | that screen's Fill / Fit / Stretch setting, in one-content-per-screen mode |
+| A frame changed shape by itself | the device was turned, or its browser bars appeared or went away: the frame follows the shape of the window |
 | An OSC cue does nothing | look at the **OSC** section of the admin: the message appears there with the reason, or does not appear at all (wrong address or port, firewall) |
 | "OSC inactive" in the admin | the port is taken by another program, or OSC is restricted by `OSC_FROM` |
 | Screens go to sleep | turn off auto-lock on the devices (keeping them awake automatically requires HTTPS) |
@@ -302,7 +338,8 @@ Environment variables, set before `npm start`:
 
 - The admin is open by default; the optional password travels in clear text (HTTP). OSC has no password, only a list of allowed addresses.
 - No sound.
-- Frames are placed by hand or over OSC; there is no built-in animation, and no rotation.
+- Frames are placed by hand or over OSC; there is no built-in animation. A screen's picture can be turned by quarter turns only, and a frame cannot be tilted.
+- The server does not know the physical size or position of the screens: a wall that reads as one continuous picture is laid out by hand.
 - One source at a time in split-image mode.
 - HTTP only. Behind an HTTPS proxy, set `HOST_IP` and `BASE_URL`.
 - The server always announces a "Baseline" H.264 profile to browsers, whatever the real profile of the stream. Decoders play what arrives in practice, but Baseline on the TouchDesigner side remains the safest choice.
@@ -315,7 +352,7 @@ Environment variables, set before `npm start`:
 | `live.js` | mediasoup, launching and watching ffmpeg and GStreamer |
 | `osc.js` | OSC decoder and UDP listener |
 | `public/player.js` | common clock, synchronised playback, playlists, WebRTC reception |
-| `public/screen.html` | screen page: framing |
+| `public/screen.html` | screen page: framing, fit, rotation |
 | `public/admin.html` | admin interface |
 
 Main API (JSON; POST requests must carry `content-type: application/json`):
@@ -325,7 +362,7 @@ Main API (JSON; POST requests must carry `content-type: application/json`):
 | `GET /api/state` | full state |
 | `GET /events` | live state stream (Server-Sent Events) |
 | `POST /api/screens` `{count}` | add screens |
-| `POST /api/screens/<id>` `{name, rect, source}` | change a screen |
+| `POST /api/screens/<id>` `{name, rect, source, fit, rotate}` | change a screen |
 | `POST /api/settings` `{mode, mosaicSource, loop, identify, host, restart}` | playback settings |
 | `PUT /api/media/<name>` | upload a video (raw body) |
 | `POST /api/live` `{name, kind, url, ndiName}` | declare a live source (`kind`: `stream`, `ndi`, `test`) |
@@ -336,4 +373,4 @@ Main API (JSON; POST requests must carry `content-type: application/json`):
 | `POST /api/screens/<id>/hello`, `/status` | calls made by screen pages (size, current problem) |
 | `DELETE /api/screens/<id>`, `/api/media/<name>`, `/api/live/<id>`, `/api/playlists/<id>`, `/api/configs/<name>` | delete |
 
-A source is written `{type: "file", id: "film.mp4"}`, `{type: "playlist", id: 2}` or `{type: "live", id: 1}`. A frame (`rect`) is written `{x, y, w}`: top-left corner and width, as fractions of the source picture.
+A source is written `{type: "file", id: "film.mp4"}`, `{type: "playlist", id: 2}` or `{type: "live", id: 1}`. A frame (`rect`) is written `{x, y, w}`: top-left corner and width, as fractions of the source picture. `fit` is `"fill"`, `"fit"` or `"stretch"`; `rotate` is 0, 90, 180 or 270.

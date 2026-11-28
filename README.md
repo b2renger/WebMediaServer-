@@ -3,7 +3,8 @@
 A Node.js server that plays video on dozens of web pages (tablets, phones) on the local network, each page showing its own fragment. Runs on Windows and macOS.
 
 - **Split image**: one source, each screen shows a frame of it; frames can be moved live from the admin page or over OSC.
-- **One content per screen**: each screen has its own source, full screen.
+- **One content per screen**: each screen has its own source, full screen: cropped to fill, fitted with black bars, or stretched.
+- **Any shape of screen**: portrait or landscape, phones and tablets mixed; a screen mounted sideways or upside down can have its picture turned by quarter turns.
 - **Sources**: video files and playlists (synchronised, looping or not), TouchDesigner over RTSP or SRT, NDI.
 - **Configurations**: saved under a name, loaded live without restarting.
 - **OSC**: play any media, load a configuration or move frames from TouchDesigner or a show controller.
@@ -21,9 +22,9 @@ These come from a demo run with eight simulated devices (browser windows sized l
 
 ![The eight screens, each showing its own fragment of the picture](docs/screenshots/screens.jpg)
 
-**One content per screen.** Each screen gets its own video, playlist or live source.
+**One content per screen.** Each screen gets its own video, playlist or live source, with its own fit (fill, fit, stretch) and rotation.
 
-![Admin page with a source selector on each screen row](docs/screenshots/admin-one-content-per-screen.png)
+![Admin page with source, fit and rotation selectors on each screen row](docs/screenshots/admin-one-content-per-screen.png)
 
 **OSC.** The admin page lists the addresses and logs the last messages received.
 

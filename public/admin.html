@@ -77,7 +77,7 @@
     <h2>Frames</h2>
     <div id="stage"><video muted playsinline></video><video muted playsinline></video></div>
     <div id="previewMsg" class="warn" role="status"></div>
-    <p class="dim">Drag a frame to move it, pull the round handle to resize it. Screens follow as you drag. Each frame has the shape of its device.</p>
+    <p class="dim">Drag a frame to move it, pull the round handle to resize it. Screens follow as you drag. Each frame has the shape of its device, turned if the screen has a rotation.</p>
   </section>
 
   <section>
@@ -136,6 +136,8 @@
       <tr><td>/fs/screen/3/stop</td><td></td><td>clears screen 3</td></tr>
       <tr><td>/fs/screen/3/rect</td><td>x y w</td><td>places the frame of screen 3 (fractions of the picture, 0 to 1)</td></tr>
       <tr><td>/fs/screen/3/x, /y, /w</td><td>number</td><td>a single coordinate of the frame</td></tr>
+      <tr><td>/fs/screen/3/fit</td><td>fill, fit or stretch</td><td>how screen 3 shows its own content: cropped to cover, whole with black bars, or distorted</td></tr>
+      <tr><td>/fs/screen/3/rotate</td><td>0, 90, 180 or 270</td><td>turns the picture of screen 3 clockwise</td></tr>
       <tr><td>/fs/mode</td><td>mosaic or solo</td><td>split image, or one content per screen</td></tr>
       <tr><td>/fs/loop</td><td>0 or 1</td><td>loop playback</td></tr>
       <tr><td>/fs/identify</td><td>0 or 1</td><td>shows the numbers on the screens</td></tr>
@@ -221,19 +223,29 @@ function render() {
     : 'Live sources disabled: run "npm install" on the server to install mediasoup.';
   frames();
 
-  list('screens', [st.screens.map((s) => [s.id, s.name, s.online, s.vw, s.vh, enc(s.source), s.err]), st.media, st.live.map((l) => [l.id, l.name]), st.playlists.map((pl) => [pl.id, pl.name, pl.items.length]), mode, st.qrAvailable, st.baseUrl], () =>
+  list('screens', [st.screens.map((s) => [s.id, s.name, s.online, s.vw, s.vh, enc(s.source), s.err, s.fit, s.rotate]), st.media, st.live.map((l) => [l.id, l.name]), st.playlists.map((pl) => [pl.id, pl.name, pl.items.length]), mode, st.qrAvailable, st.baseUrl], () =>
     st.screens.map((s) => {
       const name = el('input', { type: 'text', value: s.name, placeholder: 'Name', style: 'width:150px', ariaLabel: 'Name of screen ' + s.id });
       name.onchange = () => call('/api/screens/' + s.id, { name: name.value });
       const src = el('select', { ariaLabel: 'Content of screen ' + s.id, hidden: mode !== 'solo' });
       sourceOptions(src, enc(s.source));
       src.onchange = () => call('/api/screens/' + s.id, { source: dec(src.value) });
+      // How the content sits on the screen: fill / fit / stretch only means something when the screen shows a whole
+      // picture; rotation applies in both modes (a device mounted sideways).
+      const fit = el('select', { ariaLabel: 'Fit of screen ' + s.id, title: 'Fill: crop to cover the screen. Fit: whole picture, black bars. Stretch: whole picture, distorted.', hidden: mode !== 'solo' },
+        ...[['fill', 'Fill'], ['fit', 'Fit'], ['stretch', 'Stretch']].map(([value, textContent]) => el('option', { value, textContent })));
+      fit.value = s.fit || 'fill';
+      fit.onchange = () => call('/api/screens/' + s.id, { fit: fit.value });
+      const rot = el('select', { ariaLabel: 'Rotation of screen ' + s.id, title: 'Turns the picture clockwise, for a device mounted sideways or upside down' },
+        ...[0, 90, 180, 270].map((d) => el('option', { value: d, textContent: d ? `↻ ${d}°` : 'No rotation' })));
+      rot.value = s.rotate || 0;
+      rot.onchange = () => call('/api/screens/' + s.id, { rotate: +rot.value });
       const del = el('button', { className: 'del', textContent: '✕', ariaLabel: 'Delete screen ' + s.id });
       del.onclick = () => confirm(`Delete screen ${s.id}?`) && call('/api/screens/' + s.id, null, 'DELETE');
       const url = `${st.baseUrl}/s/${s.id}`;
       const num = el('button', { className: 'num', textContent: s.id, title: 'Show this frame', ariaLabel: `Show the frame of screen ${s.id}` });
       num.onclick = () => raise(s.id);
-      const kids = [el('span', { className: 'dot' + (s.online ? ' on' : '') }), num, name, src,
+      const kids = [el('span', { className: 'dot' + (s.online ? ' on' : '') }), num, name, src, fit, rot,
         el('span', { className: 'grow dim' }, el('a', { href: url, target: '_blank', textContent: url }), s.vw ? ` · ${s.vw}×${s.vh}` : '', s.online > 1 ? ` · open on ${s.online} devices` : '')];
       if (s.err) kids.push(el('span', { className: 'warn', textContent: '⚠ ' + s.err }));
       if (st.qrAvailable) kids.push(el('img', { className: 'qr', src: `/api/qr/${s.id}.svg?${encodeURIComponent(st.baseUrl)}`, alt: 'QR code for screen ' + s.id }));
@@ -309,7 +321,8 @@ const frameEls = new Map();
 function srcAspect() { const v = player.video; return v.videoWidth ? v.videoWidth / v.videoHeight : 16 / 9; }
 
 function place(f, s) {
-  const dev = s.vw ? s.vh / s.vw : 9 / 16;            // shape of the device
+  const side = s.rotate === 90 || s.rotate === 270;   // picture turned a quarter: the frame takes the turned shape
+  const dev = !s.vw ? 9 / 16 : side ? s.vw / s.vh : s.vh / s.vw;   // shape of the device, as the viewer sees it
   f.style.left = s.rect.x * 100 + '%'; f.style.top = s.rect.y * 100 + '%';
   f.style.width = s.rect.w * 100 + '%'; f.style.height = s.rect.w * dev * srcAspect() * 100 + '%';
   f.classList.toggle('off', !s.online);

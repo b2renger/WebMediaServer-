@@ -42,10 +42,22 @@ await fsp.mkdir(CONFIGS, { recursive: true });
 for (const f of await fsp.readdir(MEDIA)) if (f.startsWith('.upload-')) await fsp.rm(path.join(MEDIA, f), { force: true });
 
 // ---------- state ----------
+// How a screen shows its content, per screen:
+//   fit    — in "one content per screen" mode: fill (crop to cover), fit (whole picture, black bars) or stretch
+//   rotate — the picture turned clockwise by 0, 90, 180 or 270 degrees, in both modes (device mounted sideways)
+const FITS = { fill: 'fill', cover: 'fill', fit: 'fit', contain: 'fit', stretch: 'stretch' };
+const fitOr = (v, d) => (typeof v === 'string' && FITS[v.trim().toLowerCase()]) || d;
+const rotateOr = (v, d) => {
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  if (typeof n !== 'number' || !Number.isFinite(n)) return d;
+  const r = ((Math.round(n) % 360) + 360) % 360;
+  return r % 90 ? d : r;
+};
 const EMPTY = { mode: 'mosaic', loop: true, mosaicSource: null, startedAt: Date.now(), identify: false, host: '', configName: '', screens: [], live: [], playlists: [], durations: {}, nextScreen: 1, nextLive: 1, nextPlaylist: 1 };
 async function readState(file) {
   const saved = JSON.parse(await fsp.readFile(file, 'utf8'));
-  if (!saved || !Array.isArray(saved.screens) || !Array.isArray(saved.live)) throw new Error('contenu inattendu');
+  if (!saved || !Array.isArray(saved.screens) || !Array.isArray(saved.live)) throw new Error('unexpected content');
+  for (const sc of saved.screens) if (sc && typeof sc === 'object') { sc.fit = fitOr(sc.fit, 'fill'); sc.rotate = rotateOr(sc.rotate, 0); }   // a state saved by an older version
   return { ...EMPTY, ...saved, playlists: Array.isArray(saved.playlists) ? saved.playlists : [], durations: { ...(saved.durations || {}) } };
 }
 let state = { ...EMPTY };
@@ -55,7 +67,7 @@ try {
 } catch (e) {
   if (e.code !== 'ENOENT') {
     // Damaged file: set it aside (nothing is deleted) and fall back to the backup if there is one.
-    const aside = `${STATE_FILE}.illisible-${Date.now()}`;
+    const aside = `${STATE_FILE}.unreadable-${Date.now()}`;
     await fsp.rename(STATE_FILE, aside).catch(() => {});
     try {
       state = await readState(STATE_FILE + '.bak');
@@ -152,7 +164,7 @@ function screenView(id) {
   if (!s) return { unknown: true, identify: state.identify };
   return {
     // t0: this screen was given its own start time (playback cued over OSC for it alone).
-    mode: state.mode, loop: state.loop, identify: state.identify, startedAt: Math.max(state.startedAt, s.t0 || 0), rect: s.rect,
+    mode: state.mode, loop: state.loop, identify: state.identify, startedAt: Math.max(state.startedAt, s.t0 || 0), rect: s.rect, fit: s.fit || 'fill', rotate: s.rotate || 0,
     source: resolve(state.mode === 'mosaic' ? state.mosaicSource : s.source),
   };
 }
@@ -311,7 +323,7 @@ function exportConfig() {
   return {
     format: 'fragmented-screen', version: 1, savedAt: new Date().toISOString(),
     mode: state.mode, loop: state.loop, mosaicSource: state.mosaicSource,
-    screens: state.screens.map(({ id, name, rect, source, vw, vh }) => ({ id, name, rect, source, vw, vh })),
+    screens: state.screens.map(({ id, name, rect, source, vw, vh, fit, rotate }) => ({ id, name, rect, source, vw, vh, fit: fit || 'fill', rotate: rotate || 0 })),
     live: state.live.map(({ id, name, kind, url, ndiName }) => ({ id, name, kind, url, ndiName })),
     playlists: state.playlists.map(({ id, name, items }) => ({ id, name, items: [...items] })),
   };
@@ -357,6 +369,7 @@ function checkConfig(raw) {
       id: sc.id, name: String(sc.name || '').slice(0, 40), source: src(sc.source),
       vw: Math.round(num(sc.vw, 0, 20000, 0)), vh: Math.round(num(sc.vh, 0, 20000, 0)),
       rect: { x: num(r.x, 0, 1, 0), y: num(r.y, 0, 1, 0), w: num(r.w, 0.02, 4, 0.2) },
+      fit: fitOr(sc.fit, 'fill'), rotate: rotateOr(sc.rotate, 0),
     };
   });
   const mosaicSource = src(raw.mosaicSource);
@@ -575,7 +588,7 @@ async function route(req, res) {
     if (state.screens.length + n > 500) throw new HttpError(400, 'too many screens');
     for (let i = 0; i < n; i++) {
       const k = state.screens.length;
-      state.screens.push({ id: state.nextScreen++, name: '', source: null, vw: 0, vh: 0, rect: { x: (k % 5) * 0.2, y: (Math.floor(k / 5) % 4) * 0.25, w: 0.2 } });
+      state.screens.push({ id: state.nextScreen++, name: '', source: null, vw: 0, vh: 0, fit: 'fill', rotate: 0, rect: { x: (k % 5) * 0.2, y: (Math.floor(k / 5) % 4) * 0.25, w: 0.2 } });
     }
     changed(); return json(res, {});
   }
@@ -583,7 +596,10 @@ async function route(req, res) {
     const s = state.screens.find((x) => x.id === +m[1]);
     if (!s) throw new HttpError(404, 'unknown screen');
     const source = 'source' in b ? parseSource(b.source) : undefined;     // validate everything before changing anything
+    const fit = 'fit' in b ? parseFit(b.fit) : undefined, rotate = 'rotate' in b ? parseRotate(b.rotate) : undefined;
     if (typeof b.name === 'string') s.name = b.name.slice(0, 40);
+    if (fit !== undefined) s.fit = fit;
+    if (rotate !== undefined) s.rotate = rotate;
     if (b.rect && typeof b.rect === 'object') s.rect = { x: num(b.rect.x, 0, 1, s.rect.x), y: num(b.rect.y, 0, 1, s.rect.y), w: num(b.rect.w, 0.02, 4, s.rect.w) };
     if (source !== undefined) s.source = source;
     changed(); return json(res, {});
@@ -665,6 +681,17 @@ function findSource(name) {
   throw new HttpError(404, `media "${name}" not found`);
 }
 
+function parseFit(v) {
+  const f = fitOr(v, null);
+  if (!f) throw new HttpError(400, 'expected fit: fill, fit or stretch');
+  return f;
+}
+function parseRotate(v) {
+  const r = rotateOr(v, null);
+  if (r === null) throw new HttpError(400, 'expected rotation: 0, 90, 180 or 270');
+  return r;
+}
+
 let rectSave = null;
 async function oscCommand(address, args) {
   const text = () => { if (typeof args[0] !== 'string' || !args[0].trim()) throw new HttpError(400, 'a name (string) is expected'); return args[0].trim(); };
@@ -684,7 +711,7 @@ async function oscCommand(address, args) {
     state.startedAt = Date.now();
     changed(); return src ? 'playing on every screen' : 'every screen cleared';
   }
-  if ((m = /^\/fs\/screen\/(\d+)\/(play|stop|rect|x|y|w)$/.exec(a))) {
+  if ((m = /^\/fs\/screen\/(\d+)\/(play|stop|rect|x|y|w|fit|rotate)$/.exec(a))) {
     const s = state.screens.find((x) => x.id === +m[1]);
     if (!s) throw new HttpError(404, `unknown screen ${m[1]}`);
     if (m[2] === 'play' || m[2] === 'stop') {
@@ -693,6 +720,11 @@ async function oscCommand(address, args) {
       changed();
       return state.mode === 'mosaic' ? 'stored; visible in "one content per screen" mode' : '';
     }
+    if (m[2] === 'fit') {
+      s.fit = parseFit(args[0]); changed();
+      return state.mode === 'mosaic' ? 'stored; applies in "one content per screen" mode' : '';
+    }
+    if (m[2] === 'rotate') { s.rotate = parseRotate(args[0]); changed(); return ''; }
     const r = s.rect;
     if (m[2] === 'rect') { r.x = num(value(0), 0, 1, r.x); r.y = num(value(1), 0, 1, r.y); if (args.length > 2) r.w = num(value(2), 0.02, 4, r.w); }
     else if (m[2] === 'w') r.w = num(value(), 0.02, 4, r.w);

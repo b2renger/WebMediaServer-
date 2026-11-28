@@ -12,25 +12,30 @@
 <style>
   /* cursor: pointer: without it iOS does not fire "click" on a page with no link or button */
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; cursor: pointer; }
-  video { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform .08s linear, width .08s linear, height .08s linear; }
+  /* The stage is the screen as the viewer sees it: the whole window, or the window turned by the screen's rotation. */
+  #stage { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; transform-origin: 0 0; }
+  /* object-fit: fill — the element's box decides the picture's shape (needed for "stretch") */
+  video { position: absolute; left: 0; top: 0; object-fit: fill; transform-origin: 0 0; transition: transform .08s linear, width .08s linear, height .08s linear; }
   #v1 { opacity: 0; }
   #badge { z-index: 5; }
-  #badge { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: 700 28vmin/1 system-ui, -apple-system, sans-serif; text-shadow: 0 0 4vmin #000; pointer-events: none; }
+  #badge { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: 700 28vmin/1 system-ui, -apple-system, sans-serif; text-shadow: 0 0 4vmin #000; pointer-events: none; }
   #badge small { font: 400 4vmin/1.4 system-ui, -apple-system, sans-serif; opacity: .85; text-align: center; padding: 0 5vmin; }
-  #hint { position: fixed; left: 50%; bottom: 6vmin; transform: translateX(-50%); z-index: 6; max-width: 86vw; padding: 2.2vmin 4vmin; border-radius: 99px; background: rgba(0, 0, 0, .7); color: #fff; font: 500 3.6vmin/1.3 system-ui, -apple-system, sans-serif; text-align: center; pointer-events: none; }
+  #hint { position: absolute; left: 50%; bottom: 6vmin; transform: translateX(-50%); z-index: 6; max-width: 86%; width: max-content; padding: 2.2vmin 4vmin; border-radius: 99px; background: rgba(0, 0, 0, .7); color: #fff; font: 500 3.6vmin/1.3 system-ui, -apple-system, sans-serif; text-align: center; pointer-events: none; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
+<div id="stage">
 <video id="v0" muted playsinline></video>
 <video id="v1" muted playsinline></video>
 <div id="badge"><span id="num"></span><small id="msg">Connecting…</small></div>
 <div id="hint" hidden></div>
+</div>
 <script src="/public/player.js"></script>
 <script>
 // Deliberately old syntax, like player.js.
 var id = +location.pathname.split('/').pop();
-var vids = [document.getElementById('v0'), document.getElementById('v1')], badge = document.getElementById('badge'), num = document.getElementById('num'), msg = document.getElementById('msg');
+var stage = document.getElementById('stage'), vids = [document.getElementById('v0'), document.getElementById('v1')], badge = document.getElementById('badge'), num = document.getElementById('num'), msg = document.getElementById('msg');
 num.textContent = id;
 document.title = 'Screen ' + id;
 var st = null, err = '', errSince = 0, reported = '';
@@ -42,19 +47,34 @@ var player = new Frag.Player(vids, function (e) {
 });
 player.onChange = layout;
 
+// Rotation: the stage takes the size of the window as the viewer sees it (sides swapped at 90 and 270 degrees)
+// and is turned onto the real window. Everything inside — pictures, number, messages — is laid out in the
+// stage's own width LW and height LH.
+var LW = innerWidth, LH = innerHeight;
+function layout() {
+  var r = st && !st.unknown ? st.rotate || 0 : 0, vw = innerWidth, vh = innerHeight, side = r === 90 || r === 270;
+  LW = side ? vh : vw; LH = side ? vw : vh;
+  stage.style.width = LW + 'px'; stage.style.height = LH + 'px';
+  stage.style.transform = r === 90 ? 'translate(' + vw + 'px,0) rotate(90deg)'
+    : r === 180 ? 'translate(' + vw + 'px,' + vh + 'px) rotate(180deg)'
+    : r === 270 ? 'translate(0,' + vh + 'px) rotate(270deg)' : 'none';
+  vids.forEach(place);
+}
 // Each video element is framed from its own picture size: two videos of a playlist
-// may not have the same dimensions.
-function layout() { vids.forEach(place); }
+// may not have the same dimensions. The picture is never distorted, except with "stretch".
 function place(v) {
-  var W = v.videoWidth, H = v.videoHeight, vw = innerWidth, vh = innerHeight;
+  var W = v.videoWidth, H = v.videoHeight;
   if (!W || !H || !st || st.unknown) return;
-  var s, tx, ty;
-  if (st.mode === 'mosaic') {           // frame: x, y, w as fractions of the source picture
-    s = vw / (st.rect.w * W); tx = -st.rect.x * W * s; ty = -st.rect.y * H * s;
-  } else {                              // full screen, cropped to fill
-    s = Math.max(vw / W, vh / H); tx = (vw - W * s) / 2; ty = (vh - H * s) / 2;
+  var s, w, h, tx, ty;
+  if (st.mode === 'mosaic') {           // frame: x, y, w as fractions of the source picture; its width fills the stage
+    s = LW / (st.rect.w * W); w = W * s; h = H * s; tx = -st.rect.x * w; ty = -st.rect.y * h;
+  } else if (st.fit === 'stretch') {    // whole picture, distorted to the shape of the stage
+    w = LW; h = LH; tx = 0; ty = 0;
+  } else {                              // fill: cropped to cover the stage; fit: whole picture, black bars
+    s = st.fit === 'fit' ? Math.min(LW / W, LH / H) : Math.max(LW / W, LH / H);
+    w = W * s; h = H * s; tx = (LW - w) / 2; ty = (LH - h) / 2;
   }
-  v.style.width = W * s + 'px'; v.style.height = H * s + 'px';
+  v.style.width = w + 'px'; v.style.height = h + 'px';
   v.style.transform = 'translate(' + tx + 'px,' + ty + 'px)';
 }
 
