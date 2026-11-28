@@ -19,7 +19,9 @@ const exited = new Promise((ok) => child.on('exit', ok));
 child.on('error', (e) => fail(e.message));
 child.stderr.on('data', (d) => { out += d; });
 const ready = new Promise((ok) => child.stdout.on('data', (d) => { out += d; if (out.includes('FS_READY ' + port)) ok(); }));
-await Promise.race([ready, exited.then((code) => fail(`the server stopped at once (code ${code})`))]);
+let started = false;
+await Promise.race([ready, exited.then((code) => { if (!started) fail(`the server stopped before it was ready (code ${code})`); })]);
+started = true;
 
 const expect = (condition, message) => { if (!condition) fail(message); };
 expect(/Live sources: enabled/.test(out), 'mediasoup did not load or its worker did not start');
