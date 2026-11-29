@@ -86,9 +86,9 @@ With a password set, OSC is only accepted from the addresses listed in `OSC_FROM
 
 ## 4. Desktop app (macOS and Windows)
 
-The desktop app is the same server in a window. Nothing else has to be installed to play video files: it carries its own Node.js runtime, the server and mediasoup. ffmpeg and GStreamer are not included; live sources need them installed as described above.
+The desktop app is the same server in a window. Nothing else has to be installed to play video files: it carries its own Node.js runtime (version 26, the current long-term-support line), the server and mediasoup. ffmpeg and GStreamer are not included; live sources need them installed as described above.
 
-It is built by GitHub from this repository, for Macs with Apple Silicon, Macs with an Intel processor, and Windows (64-bit).
+It is built by GitHub from this repository, for Macs with Apple Silicon, Macs with an Intel processor, and Windows (64-bit). It needs macOS 13.5 or later, or Windows 10 or later: those are the systems Node.js 26 runs on.
 
 ### Getting it
 
@@ -162,7 +162,7 @@ Keep a copy of the private key somewhere safe. If it is lost, apps already insta
 
 ### Building it yourself
 
-Needs Node.js 22, Rust, and the system's build tools (Xcode command line tools on a Mac; Microsoft C++ Build Tools and WebView2 on Windows).
+Needs Node.js 22 or later (the app carries whichever Node.js runs the build; GitHub's builds use version 26), Rust, and the system's build tools (Xcode command line tools on a Mac; Microsoft C++ Build Tools and WebView2 on Windows).
 
 ```
 npm install
