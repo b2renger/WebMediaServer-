@@ -1,26 +1,33 @@
-// Live sources: an external tool (ffmpeg or GStreamer) receives the source and sends H.264 RTP
-// to mediasoup, which redistributes it to the pages over WebRTC.
+// Live sources: ffmpeg receives the source and sends H.264 RTP to mediasoup, which redistributes it
+// to the pages over WebRTC.
 //
 //   TouchDesigner (RTSP / SRT) → ffmpeg, no re-encoding
 //   test pattern               → ffmpeg, x264 encoding
-//   NDI                        → GStreamer (ndi plugin), encoded on the server
+//   NDI (ArtLux, TouchDesigner…) → ndi.js (NDI runtime, loaded at run time) → ffmpeg, encoded on the server
 //
-// Optional module: if mediasoup is not installed, createLive() returns null
+// The desktop app carries ffmpeg (bin/); NDI needs the free NDI runtime, which its Windows installer sets up
+// and which its Mac version carries. Optional module: if mediasoup is not installed, createLive() returns null
 // and the server runs with video files only.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const IS_MAC = process.platform === 'darwin';
-const IS_WIN = process.platform === 'win32';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const NDI_HELPER = path.join(HERE, 'ndi.js');
+const BUNDLED_FFMPEG = path.join(HERE, 'bin', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
 
 // Encoders, overridable with environment variables. In both cases: no B-frames
 // and one keyframe per second (30 frames), because plain RTP does not carry keyframe
 // requests back to the encoder; a screen that joins therefore waits 1 s at most.
 const FFMPEG_ENCODER = process.env.FFMPEG_ENCODER ||
   '-c:v libx264 -preset veryfast -tune zerolatency -profile:v baseline -pix_fmt yuv420p -g 30 -bf 0 -b:v 2M';
-const GST_ENCODER = process.env.GST_ENCODER || (IS_MAC
-  ? 'vtenc_h264 realtime=true allow-frame-reordering=false max-keyframe-interval=30 bitrate=4000'
-  : 'x264enc tune=zerolatency speed-preset=veryfast bitrate=4000 key-int-max=30 bframes=0 ! video/x-h264,profile=constrained-baseline');
+// NDI: on a Mac, Apple's encoder (VideoToolbox; allow_sw lets it fall back to software where there is no
+// hardware encoder, as on virtual machines).
+const NDI_ENCODER = process.env.NDI_ENCODER || (IS_MAC
+  ? '-c:v h264_videotoolbox -realtime 1 -allow_sw 1 -profile:v baseline -pix_fmt yuv420p -g 30 -bf 0 -b:v 4M'
+  : '-c:v libx264 -preset veryfast -tune zerolatency -profile:v baseline -pix_fmt yuv420p -g 30 -bf 0 -b:v 4M');
 
 // What the server announces to browsers. The real profile of the stream may differ (TouchDesigner
 // in Main or High, VideoToolbox): decoders play what actually arrives.
@@ -36,61 +43,81 @@ const STALL_MS = 8000;        // the stream was flowing, then froze: relaunch
 const POLL_MS = 2000;
 const ICE_NEW_MS = 30000;     // WebRTC transport created but never connected: close it
 
-// Accepted NDI source names. gst-launch rebuilds a pipeline line from its arguments:
-// a quote or a backslash in the name would let someone slip extra elements into it.
-export const NDI_NAME = /^[\p{L}\p{N} ._()\-#&+,:@]{1,200}$/u;
+// Accepted NDI source names, as NDI lists them: "MACHINE (Name)". The name goes to the NDI library as a plain
+// string, never through a command line that is parsed again: anything printable is fine ("ArtLux — Surface 1").
+export const NDI_NAME = /^[^\p{Cc}]{1,200}$/u;
 
 const err = (status, msg) => Object.assign(new Error(msg), { status });
 
-// Looks for an executable: environment variable, PATH, then the usual install locations.
-// Generous timeouts: on its first run GStreamer scans all its plugins.
-function findTool(envName, name, versionArg, extra) {
-  const candidates = [process.env[envName], name, ...extra].filter(Boolean);
-  for (const c of candidates) {
-    const r = spawnSync(c, [versionArg], { stdio: 'ignore', timeout: 30000, windowsHide: true });
-    if (!r.error && r.status === 0) return c;
+// Runs a program to completion: { code, out } with its standard output, or null if it could not start or
+// took longer than timeout ms. Never blocks the server (screens keep playing while tools are checked).
+function run(bin, args, timeout) {
+  return new Promise((resolve) => {
+    let out = '', done = false, p;
+    const finish = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+    const timer = setTimeout(() => { p?.kill(); finish(null); }, timeout);
+    try { p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); } catch { return finish(null); }
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('error', () => finish(null));
+    p.on('close', (code) => finish({ code, out }));
+  });
+}
+
+// ffmpeg: the FFMPEG variable, then the copy the desktop app carries (bin/), then the PATH and the usual places.
+// The usual places are named because a server already running does not see a PATH changed by an installer
+// (winget, Homebrew): "Check again" then finds ffmpeg without a restart.
+async function findFfmpeg() {
+  const usual = IS_MAC ? ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg']
+    : process.platform === 'win32' && process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe')] : [];
+  const candidates = [process.env.FFMPEG, BUNDLED_FFMPEG, 'ffmpeg', ...usual];
+  for (const c of candidates.filter(Boolean)) {
+    if (path.isAbsolute(c) && !fs.existsSync(c)) continue;
+    const r = await run(c, ['-hide_banner', '-version'], 15000);
+    if (r && r.code === 0) {
+      const from = c === BUNDLED_FFMPEG ? 'bundled' : c === process.env.FFMPEG ? 'FFMPEG variable' : 'installed';
+      const full = (/ffmpeg version (\S+)/.exec(r.out) || [])[1] || '';     // "9.0.2-essentials_build-www.gyan.dev"
+      return { bin: c, from, version: (/^n?(\d+(?:\.\d+)+)/.exec(full) || [])[1] || full };
+    }
   }
   return null;
 }
 
-export function detectTools() {
-  const ffmpeg = findTool('FFMPEG', 'ffmpeg', '-version',
-    IS_MAC ? ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'] : []);
-  const exe = IS_WIN ? 'gst-launch-1.0.exe' : 'gst-launch-1.0';
-  const winRoots = ['GSTREAMER_1_0_ROOT_MSVC_X86_64', 'GSTREAMER_1_0_ROOT_MINGW_X86_64', 'GSTREAMER_1_0_ROOT_X86_64']
-    .map((k) => process.env[k]).filter(Boolean).concat(['C:\\gstreamer\\1.0\\msvc_x86_64', 'C:\\gstreamer\\1.0\\mingw_x86_64']);
-  const gst = findTool('GST_LAUNCH', 'gst-launch-1.0', '--version',
-    IS_MAC ? ['/Library/Frameworks/GStreamer.framework/Commands/gst-launch-1.0', '/opt/homebrew/bin/gst-launch-1.0', '/usr/local/bin/gst-launch-1.0']
-      : IS_WIN ? winRoots.map((r) => path.win32.join(r, 'bin', exe)) : []);
-  let ndi = false;
-  if (gst) {
-    const inspect = gst.replace(/gst-launch-1\.0(\.exe)?$/i, 'gst-inspect-1.0$1');
-    const r = spawnSync(inspect, ['ndisrc'], { stdio: 'ignore', timeout: 60000, windowsHide: true });
-    ndi = !r.error && r.status === 0;
-  }
-  return { ffmpeg, gst, ndi };
+// NDI: asked of ndi.js in its own process, which loads the runtime the way an NDI source would be received.
+async function probeNdi() {
+  const r = await run(process.execPath, [NDI_HELPER, 'probe'], 20000);
+  try { return JSON.parse(r.out.trim().split('\n').pop()); }
+  catch { return { ok: false, why: r ? 'the NDI check failed' : 'the NDI check did not answer' }; }
+}
+
+// { ffmpeg: { bin, from, version } | null, ndi: { ok, lib, version } | { ok: false, why } }
+export async function detectTools() {
+  const [ffmpeg, ndi] = await Promise.all([findFfmpeg(), probeNdi()]);
+  return { ffmpeg, ndi };
+}
+
+// NDI sources visible from this machine, for the admin's picker.
+export async function listNdiSources() {
+  const r = await run(process.execPath, [NDI_HELPER, 'list', '2000'], 15000);
+  try { return JSON.parse(r.out.trim().split('\n').pop()); }
+  catch { return { sources: [], error: 'the NDI search did not answer' }; }
 }
 
 // The tool's command line for a source. Exported for the tests.
 export function ingestCommand(src, tools, { ssrc, rtpPort, rtcpPort }) {
-  if (src.kind === 'ndi') {
-    return {
-      tool: 'GStreamer', bin: tools.gst || 'gst-launch-1.0',
-      args: ['-q', 'ndisrc', `ndi-name=${src.ndiName}`, '!', 'ndisrcdemux', 'name=d',
-        'd.video', '!', 'queue', 'leaky=downstream', 'max-size-buffers=2', '!', 'videoconvert', '!',
-        ...GST_ENCODER.split(/\s+/), '!', 'h264parse', '!',
-        'rtph264pay', `pt=${PAYLOAD_TYPE}`, `ssrc=${ssrc}`, 'config-interval=-1', 'mtu=1200', '!',
-        'udpsink', 'host=127.0.0.1', `port=${rtpPort}`, 'sync=false', 'async=false',
-        // Any audio from the source is swallowed, so an unlinked output cannot stall anything.
-        'd.audio', '!', 'queue', '!', 'fakesink', 'sync=false', 'async=false'],
-    };
-  }
+  const ffmpeg = tools.ffmpeg?.bin || 'ffmpeg';
   const out = ['-f', 'rtp', '-ssrc', String(ssrc), '-payload_type', String(PAYLOAD_TYPE),
     `rtp://127.0.0.1:${rtpPort}?rtcpport=${rtcpPort}&pkt_size=1200`];
+  if (src.kind === 'ndi') {
+    // stdin: ndi.js stops by itself when the server goes away, even after a crash.
+    return {
+      tool: 'NDI', bin: process.execPath, stdin: true,
+      args: [NDI_HELPER, 'ingest', JSON.stringify({ name: src.ndiName, ffmpeg, encoder: NDI_ENCODER.split(/\s+/), out })],
+    };
+  }
   const base = ['-hide_banner', '-loglevel', 'warning', '-nostdin'];
   if (src.kind === 'test') {
     return {
-      tool: 'ffmpeg', bin: tools.ffmpeg || 'ffmpeg',
+      tool: 'ffmpeg', bin: ffmpeg,
       args: [...base, '-re', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30', '-an', ...FFMPEG_ENCODER.split(/\s+/), ...out],
     };
   }
@@ -99,7 +126,7 @@ export function ingestCommand(src, tools, { ssrc, rtpPort, rtcpPort }) {
   // analyzeduration: ffmpeg does not wait 5 s before it starts relaying.
   const input = src.url.startsWith('rtsp://') ? ['-rtsp_transport', 'tcp'] : [];
   return {
-    tool: 'ffmpeg', bin: tools.ffmpeg || 'ffmpeg',
+    tool: 'ffmpeg', bin: ffmpeg,
     args: [...base, '-fflags', 'nobuffer', '-flags', 'low_delay', '-analyzeduration', '1500000', ...input, '-i', src.url,
       '-map', '0:v:0', '-an', '-c:v', 'copy', '-bsf:v', 'dump_extra=freq=keyframe', ...out],
   };
@@ -121,7 +148,14 @@ export async function createLive({ fallbackIp, isClient, onChange }) {
   try { const m = await import('mediasoup'); ms = m.createWorker ? m : m.default; }
   catch { return null; }
 
-  const tools = detectTools();
+  let tools = await detectTools(), checking = null;
+  // "Check again" in the admin: after installing something, without restarting the server.
+  // A source waiting to retry picks up the new tools at its next attempt.
+  function recheck() {
+    checking ||= detectTools().then((t) => { tools = t; }).finally(() => { checking = null; onChange(); });
+    onChange();
+    return checking;
+  }
   const worker = await ms.createWorker({
     rtcMinPort: +(process.env.RTC_MIN_PORT || 40000),
     rtcMaxPort: +(process.env.RTC_MAX_PORT || 40999),
@@ -185,7 +219,8 @@ export async function createLive({ fallbackIp, isClient, onChange }) {
       cmd = ingestCommand(s.src, tools, {
         ssrc: s.ssrc, rtpPort: s.transport.tuple.localPort, rtcpPort: s.transport.rtcpTuple.localPort,
       });
-      proc = spawn(cmd.bin, cmd.args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+      proc = spawn(cmd.bin, cmd.args, { stdio: [cmd.stdin ? 'pipe' : 'ignore', 'ignore', 'pipe'], windowsHide: true });
+      proc.stdin?.on('error', () => {});
     } catch (e) {
       setStatus(s, 'error: ' + e.message);
       later(s);
@@ -326,11 +361,13 @@ export async function createLive({ fallbackIp, isClient, onChange }) {
     for (const id of [...sources.keys()]) stop(id);
     try { worker.close(); } catch {}
   }
-  // Never leave an orphan ffmpeg or GStreamer behind.
+  // Never leave an orphan ffmpeg or NDI receiver behind.
   process.on('exit', () => { for (const s of sources.values()) if (s.proc) s.proc.kill(); });
 
   return {
-    tools, start, stop, shutdown,
+    get tools() { return tools; },
+    get checking() { return !!checking; },
+    recheck, start, stop, shutdown,
     info: (id) => { const s = sources.get(id); return s ? { status: s.status, gen: s.gen } : { status: 'stopped', gen: 0 }; },
     counts: () => ({ transports: transports.size, consumers: consumers.size }),
     rpc: (action, body, clientIp) => {

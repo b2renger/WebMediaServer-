@@ -236,7 +236,8 @@ fn spawn_server(app: &AppHandle, generation: u64, port: u16) -> Result<(), Strin
         .env("DATA_DIR", &data)
         .env("PORT", port.to_string())
         .env("FS_DESKTOP", "1");
-    // An app opened from the Finder gets a short PATH: add the places where Homebrew puts ffmpeg and GStreamer.
+    // An app opened from the Finder gets a short PATH. The app carries its own ffmpeg (server/bin); the Homebrew
+    // folders stay as a fallback, should that copy be missing.
     #[cfg(target_os = "macos")]
     {
         let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());

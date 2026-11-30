@@ -31,7 +31,11 @@
   .item { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
   .item .grow { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
   .num { font-weight: 700; font-size: 18px; min-width: 2.2em; background: none; border: 0; padding: 0; text-align: left; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; } .dot.on { background: var(--accent); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; } .dot.on { background: var(--accent); } .dot.bad { background: var(--warn); }
+  details { margin-top: 10px; } summary { cursor: pointer; color: var(--accent); }
+  details ul { padding-left: 20px; margin: 6px 0; } details li { margin-bottom: 4px; }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; background: #2a2e36; border-radius: 4px; padding: 1px 5px; user-select: all; }
+  #setup .grow > span { display: block; }
   .qr { width: 56px; height: 56px; background: #fff; border-radius: 4px; }
   #msg { color: var(--warn); min-height: 1.4em; }
   .warn { color: var(--warn); font-size: 13px; }
@@ -111,16 +115,45 @@
   </section>
 
   <section>
-    <h2>Live sources (TouchDesigner, NDI)</h2>
+    <h2>Live sources (TouchDesigner, NDI, ArtLux)</h2>
     <div class="row" style="margin-bottom: 10px" id="liveForm">
       <input type="text" id="liveName" placeholder="Display name" aria-label="Name of the live source" style="width: 150px">
-      <select id="liveKind" aria-label="Kind of live source"><option value="stream">TouchDesigner (RTSP / SRT)</option><option value="ndi">NDI</option><option value="test">Test pattern</option></select>
+      <select id="liveKind" aria-label="Kind of live source"><option value="stream">TouchDesigner (RTSP / SRT)</option><option value="ndi">NDI (ArtLux, TouchDesigner…)</option><option value="test">Test pattern</option></select>
+      <select id="ndiPick" aria-label="NDI sources found on the network" style="flex: 1 1 200px" hidden></select>
+      <button id="ndiFind" title="Look again for NDI sources on the network" hidden>↻ Find</button>
       <input type="text" id="liveAddr" placeholder="rtsp://192.168.1.20:554/tdvidstream" aria-label="RTSP or SRT address" style="flex: 1 1 200px">
       <button id="addLive">Add</button>
     </div>
+    <p class="dim" id="kindNote"></p>
     <div class="list" id="live"></div>
     <p class="dim" id="liveNote"></p>
-    <p class="dim" id="toolsNote"></p>
+  </section>
+
+  <section id="setupSection">
+    <h2>Setup</h2>
+    <div class="list" id="setup"></div>
+    <div class="row" style="margin-top: 10px">
+      <button id="recheck">Check again</button>
+      <span class="dim">after installing something: no need to restart the server.</span>
+    </div>
+    <details>
+      <summary>Receiving NDI from another computer</summary>
+      <p class="dim">NDI finds sources by itself on the local network. When a source does not appear in the list, or appears but stays black, the cause is almost always the network:</p>
+      <ul class="dim">
+        <li><b>Same network.</b> Both computers must be on the same subnet (for example 192.168.1.x). Discovery does not cross routers or VLANs; for that, run an NDI Discovery Server and enter its address in <b>NDI Access Manager</b> on both computers.</li>
+        <li><b>Firewall.</b> On this computer, allow this app (or Node.js) on private networks. Windows applies its rules per network profile: a network marked <i>Public</i> blocks NDI.</li>
+        <li><b>VPN.</b> A VPN can let the source show in the list while its picture never arrives. Turn it off, then add the source again.</li>
+        <li><b>Wired is best.</b> An HD NDI stream needs 100 Mbit/s or more: use cable, not Wi-Fi, for the sending and the receiving computer.</li>
+        <li><b>On a Mac</b>, the list stays empty until the app may use the local network: the first search asks, answer <b>Allow</b>. Answered "Don't Allow"? System Settings, Privacy &amp; Security, Local Network: turn Fragmented Screen on, then restart it.</li>
+        <li><b>Check without this app.</b> <b>NDI Studio Monitor</b> (in NDI Tools, free) on this computer shows whether the source can be seen at all.</li>
+      </ul>
+    </details>
+    <details>
+      <summary>From ArtLux</summary>
+      <p class="dim"><b>Video.</b> In ArtLux, open <b>Outputs</b>, click the gear of an output and tick <b>Send as NDI</b>. It appears here as <span class="mono">MACHINE (ArtLux — surface name)</span>: add an NDI live source and pick it in the list. ArtLux can run on this computer or on another one of the same network. Its NDI picture is at most 720p (1080p in ArtLux's Broadcast mode).</p>
+      <p class="dim"><b>Cues.</b> An ArtLux <b>OSC track</b> can drive this server: set its destination to <span class="mono" id="oscDest"></span>. OSC tracks send numbers only, so the name goes at the end of the address: a <b>bool</b> track with the address <span class="mono">/fs/play/Aurora</span> plays "Aurora" each time it switches on; <span class="mono">/fs/scene/Evening hall</span> loads that configuration. Leave "Re-send every" off on such tracks: each re-send would start the video again. Numbers drive the rest directly: a float track on <span class="mono">/fs/screen/3/x</span> moves a frame, an int track on <span class="mono">/fs/screen/3/rotate</span> turns it.</p>
+    </details>
+    <p class="dim"><a href="https://github.com/b2renger/WebMediaServer-/blob/main/DOCUMENTATION.md" target="_blank" rel="noopener">Full documentation</a></p>
   </section>
 
   <section>
@@ -142,8 +175,9 @@
       <tr><td>/fs/loop</td><td>0 or 1</td><td>loop playback</td></tr>
       <tr><td>/fs/identify</td><td>0 or 1</td><td>shows the numbers on the screens</td></tr>
       <tr><td>/fs/restart</td><td></td><td>restarts playback in sync</td></tr>
+      <tr><td>/fs/play/Aurora</td><td>1 or true</td><td>the name at the end of the address, for senders that send numbers only (ArtLux OSC tracks); same for /fs/scene/name and /fs/screen/3/play/name</td></tr>
     </table>
-    <p class="dim">A media name is the name of a video (with or without its extension), of a playlist or of a live source. To settle an ambiguity: "file:name", "playlist:name" or "live:name".</p>
+    <p class="dim">A media name is the name of a video (with or without its extension), of a playlist or of a live source. To settle an ambiguity: "file:name", "playlist:name" or "live:name". Play, stop, scene and restart fire with no value or a true one; 0 or false is ignored, so a button that sends 1 when pressed and 0 when released fires once.</p>
   </section>
 
   <section>
@@ -212,15 +246,13 @@ function render() {
   const host = $('host');
   $('hostWrap').hidden = st.hostLocked || st.addresses.length < 2;
   if (document.activeElement !== host) { host.replaceChildren(...st.addresses.map((a) => el('option', { value: a, textContent: a }))); host.value = st.host; }
-  const t = st.tools;
-  $('toolsNote').textContent = !t ? '' : 'Tools on the server: ffmpeg ' + (t.ffmpeg ? 'found' : 'missing (needed for TouchDesigner and the test pattern)')
-    + ' · GStreamer ' + (t.gst ? 'found' : 'missing') + ' · NDI plugin ' + (t.ndi ? 'found' : 'missing') + (t.gst && t.ndi ? '' : ' (needed for NDI only)') + ` · pages linked over WebRTC: ${st.rtc}`;
   const troubled = st.screens.filter((s) => s.err).length;
   $('onlineCount').textContent = `${st.screens.filter((s) => s.online).length} of ${st.screens.length} connected` + (troubled ? ` · ${troubled} with a problem` : '');
-  $('liveForm').hidden = !st.liveAvailable;
-  $('liveNote').textContent = st.liveAvailable
-    ? 'RTSP / SRT: Video Stream Out TOP in H.264, no B-frames, one keyframe per second, relayed without re-encoding. NDI: encoded on the server (the only option with TouchDesigner on a Mac).'
-    : 'Live sources disabled: run "npm install" on the server to install mediasoup.';
+  $('liveForm').hidden = $('kindNote').hidden = !st.liveAvailable;
+  $('liveNote').textContent = !st.liveAvailable ? 'Live sources disabled: see Setup below.'
+    : st.live.length ? `Pages receiving live video now: ${st.rtc}.` : '';
+  if (st.liveAvailable) kinds();
+  setup();
   frames();
 
   list('screens', [st.screens.map((s) => [s.id, s.name, s.online, s.vw, s.vh, enc(s.source), s.err, s.fit, s.rotate]), st.media, st.live.map((l) => [l.id, l.name]), st.playlists.map((pl) => [pl.id, pl.name, pl.items.length]), mode, st.qrAvailable, st.baseUrl], () =>
@@ -314,6 +346,104 @@ function render() {
     del.onclick = () => confirm(`Delete live source ${l.name}?`) && call('/api/live/' + l.id, null, 'DELETE');
     return el('div', { className: 'item' }, el('span', { className: 'grow' }, el('b', { textContent: l.name }), ` · ${l.kind === 'ndi' ? l.ndiName : l.kind === 'stream' ? l.url : 'test pattern'} `, el('span', { className: 'dim', textContent: '· ' + l.status })), del);
   }));
+}
+
+// ---------- live sources and setup ----------
+const LABEL = Object.fromEntries([...$('liveKind').options].map((o) => [o.value, o.textContent]));
+const KIND_NOTE = {
+  stream: 'TouchDesigner: Video Stream Out TOP in H.264, no B-frames, one keyframe per second; relayed without re-encoding. On the TouchDesigner side this needs Windows and an Nvidia card; otherwise use NDI.',
+  ndi: 'Pick a source found on the network, or type its exact name. From ArtLux: Outputs, gear of an output, "Send as NDI". The source can be on this computer or another one of the same network; it is encoded here.',
+  test: 'A moving picture made by the server: checks that the screens receive live video.',
+};
+
+// What each kind of live source needs on this server: a kind that cannot work stays listed but cannot be picked.
+function kinds() {
+  const t = st.tools, ff = !!t?.ffmpeg, ndi = ff && !!t?.ndi?.ok;
+  const need = { stream: ff ? '' : 'needs ffmpeg', test: ff ? '' : 'needs ffmpeg', ndi: ndi ? '' : ff ? 'needs the NDI runtime' : 'needs ffmpeg' };
+  const sel = $('liveKind');
+  for (const o of sel.options) {
+    o.disabled = !!need[o.value];
+    o.textContent = LABEL[o.value] + (need[o.value] ? ` — ${need[o.value]} (see Setup)` : '');
+  }
+  const first = [...sel.options].find((o) => !o.disabled);
+  if (sel.selectedOptions[0]?.disabled && first) { sel.value = first.value; kindChanged(); }
+}
+
+function kindChanged() {
+  const k = $('liveKind').value, ndi = k === 'ndi';
+  $('liveAddr').hidden = k === 'test';
+  $('liveAddr').placeholder = ndi ? 'or the exact name: MACHINE (Name)' : 'rtsp://192.168.1.20:554/tdvidstream';
+  $('liveAddr').ariaLabel = ndi ? 'NDI source name' : 'RTSP or SRT address';
+  $('ndiPick').hidden = $('ndiFind').hidden = !ndi;
+  $('kindNote').textContent = KIND_NOTE[k];
+  if (ndi && !ndiScanned) findNdi();
+}
+
+// NDI sources: the server looks for two seconds and answers with what it saw.
+let ndiScanned = false, ndiBusy = false;
+async function findNdi() {
+  if (ndiBusy) return;
+  ndiBusy = ndiScanned = true;
+  const pick = $('ndiPick');
+  pick.replaceChildren(el('option', { value: '', textContent: 'Looking for NDI sources…' }));
+  let r;
+  try {
+    const res = await fetch('/api/ndi/sources', { cache: 'no-store' });
+    if (!res.ok) throw new Error(await res.text());
+    r = await res.json();
+  } catch (e) { r = { sources: [], error: e.message }; }
+  ndiBusy = false;
+  const n = r.sources.length;
+  pick.replaceChildren(
+    el('option', { value: '', textContent: r.error ? 'NDI: ' + r.error : n ? `${n} source${n > 1 ? 's' : ''} found: pick one` : 'No NDI source found (see Setup)' }),
+    ...r.sources.map((s) => el('option', { value: s, textContent: s })));
+}
+
+// Help text with `commands` (selected in one click) and [links](https://…).
+function rich(text) {
+  return text.split(/(`[^`]+`|\[[^\]]+\]\([^)]+\))/).filter(Boolean).map((p) => {
+    if (p[0] === '`') return el('code', { textContent: p.slice(1, -1) });
+    const m = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(p);
+    return m ? el('a', { href: m[2], textContent: m[1], target: '_blank', rel: 'noopener' }) : document.createTextNode(p);
+  });
+}
+
+// One line per feature: ready, or what is missing and how to get it, for the operating system of the server.
+function setupItems() {
+  const t = st.tools, win = st.platform === 'win32', mac = st.platform === 'darwin';
+  const items = [{ ok: true, what: 'Videos and playlists', status: 'ready, nothing to install' }];
+  if (!t) return [...items, { ok: false, what: 'Live sources', status: 'unavailable', fix: 'mediasoup is not installed: run `npm install` in the server folder, then restart the server.' }];
+  const ff = t.ffmpeg, n = t.ndi || { ok: false, why: '' };
+  const FROM = { bundled: 'carried by this app', installed: 'installed on this computer', 'FFMPEG variable': 'given by the FFMPEG variable' };
+  items.push({
+    ok: !!ff, what: 'TouchDesigner (RTSP / SRT), test pattern',
+    status: ff ? `ready (ffmpeg ${ff.version}, ${FROM[ff.from] || ff.from})` : 'ffmpeg not found',
+    fix: ff ? '' : st.desktop ? 'This app carries its own ffmpeg, which is missing or cannot run: reinstall the app.'
+      : win ? 'Install ffmpeg: in a terminal, `winget install Gyan.FFmpeg`, then Check again.'
+      : mac ? 'Install ffmpeg with Homebrew: `brew install ffmpeg`, then Check again.'
+      : 'Install ffmpeg (`sudo apt install ffmpeg`, or your distribution\'s package), then Check again. The FFMPEG variable can give its exact path.',
+  });
+  items.push({
+    ok: !!ff && n.ok, what: 'NDI (ArtLux, TouchDesigner, OBS…)',
+    status: n.ok ? (ff ? `ready (${n.version})` : 'NDI runtime found, but ffmpeg is missing (see above)') : 'NDI runtime not found',
+    fix: n.ok ? '' : (win
+      ? 'Install the free NDI Runtime: [download it](https://ndi.link/NDIRedistV6), or in a terminal `winget install NDI.NDIRuntime`. NDI Tools (`winget install NDI.NDITools`) includes it, with NDI Studio Monitor to check sources. ArtLux installs it too. Then Check again.'
+      : mac && st.desktop ? 'This app carries the NDI library, which could not load: reinstall the app.'
+      : mac ? 'Install the free [NDI SDK for Apple](https://ndi.video/for-developers/ndi-sdk/), which puts the library in /Library/NDI SDK for Apple, or give the path of libndi.dylib in the NDI_LIB variable. Then Check again.'
+      : 'Install the NDI runtime for Linux (from the [NDI SDK](https://ndi.video/for-developers/ndi-sdk/)) so that libndi.so.6 can be found, or give its path in the NDI_LIB variable. Then Check again.')
+      + (n.why && n.why !== 'NDI runtime not found' ? ` Detail: ${n.why}.` : ''),
+  });
+  return items;
+}
+
+function setup() {
+  const t = st.tools;
+  $('recheck').disabled = !t || t.checking;
+  $('recheck').textContent = t?.checking ? 'Checking…' : 'Check again';
+  $('oscDest').textContent = st.osc.port ? `${st.host}:${st.osc.port}` : `${st.host} (OSC is off on this server: see the OSC section)`;
+  list('setup', [t, st.platform, st.desktop], () => setupItems().map(({ ok, what, status, fix }) =>
+    el('div', { className: 'item' }, el('span', { className: 'dot ' + (ok ? 'on' : 'bad') }),
+      el('span', { className: 'grow' }, el('span', {}, el('b', { textContent: what }), ' · ' + status), ...(fix ? [el('span', { className: 'dim' }, ...rich(fix))] : [])))));
 }
 
 // ---------- frames ----------
@@ -433,15 +563,21 @@ $('host').onchange = (e) => call('/api/settings', { host: e.target.value });
 // A list is not rebuilt while someone types in it: catch up when the field loses focus.
 document.addEventListener('focusout', () => setTimeout(() => st && render()));
 $('addScreens').onclick = () => call('/api/screens', { count: +$('count').value });
-$('liveKind').onchange = (e) => {
-  $('liveAddr').hidden = e.target.value === 'test';
-  $('liveAddr').placeholder = e.target.value === 'ndi' ? 'MACHINE (TouchDesigner)' : 'rtsp://192.168.1.20:554/tdvidstream';
-  $('liveAddr').ariaLabel = e.target.value === 'ndi' ? 'NDI source name' : 'RTSP or SRT address';
+$('liveKind').onchange = kindChanged;
+kindChanged();
+$('ndiFind').onclick = findNdi;
+$('ndiPick').onchange = (e) => {
+  const s = e.target.value;
+  if (!s) return;
+  $('liveAddr').value = s;
+  // "MACHINE (ArtLux — Surface 1)": the part in brackets makes a good display name.
+  if (!$('liveName').value.trim()) $('liveName').value = (/\((.*)\)\s*$/.exec(s)?.[1] || s).slice(0, 40);
 };
 $('addLive').onclick = async () => {
   const k = $('liveKind').value, a = $('liveAddr').value;
-  if (await call('/api/live', { name: $('liveName').value, kind: k, ndiName: a, url: a })) $('liveName').value = $('liveAddr').value = '';
+  if (await call('/api/live', { name: $('liveName').value, kind: k, ndiName: a, url: a })) { $('liveName').value = $('liveAddr').value = ''; $('ndiPick').value = ''; }
 };
+$('recheck').onclick = () => call('/api/tools/check', {});
 
 $('file').onchange = async (e) => {
   for (const file of e.target.files) {

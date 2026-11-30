@@ -18,6 +18,7 @@ on:
       - 'public/**'
       - 'scripts/**'
       - '*.js'
+      - 'NOTICE.md'
       - 'package.json'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
@@ -74,10 +75,38 @@ jobs:
         working-directory: desktop
         run: npm install --no-audit --no-fund
 
-      - name: Stage the Node runtime and the server
+      # The Mac app carries the NDI library (libndi.dylib) from NDI's SDK for Apple. The same step as ArtLux's
+      # build: the package comes from NDI's own server and must be signed by NDI's publisher.
+      - name: Install the NDI SDK for Apple
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ndi-sdk.pkg" \
+            "https://downloads.ndi.tv/SDK/NDI_SDK_Mac/Install_NDI_SDK_v6_Apple.pkg"
+          sig=$(pkgutil --check-signature "$RUNNER_TEMP/ndi-sdk.pkg" || true)
+          echo "$sig"
+          echo "$sig" | grep -Eqi 'signed by a (developer )?certificate trusted|Status: signed' || { echo "::error::NDI SDK pkg is not validly signed"; exit 1; }
+          echo "$sig" | grep -Eqi 'vizrt|newtek|ndi' || { echo "::error::NDI SDK pkg is not signed by NDI's publisher"; exit 1; }
+          sudo installer -pkg "$RUNNER_TEMP/ndi-sdk.pkg" -target /
+          for d in "/Library/NDI SDK for Apple" "/Library/NDI SDK for macOS" "/Library/NDI 6 SDK"; do
+            if [ -d "$d" ]; then echo "NDI_SDK_DIR=$d" >> "$GITHUB_ENV"; echo "NDI SDK at $d"; break; fi
+          done
+
+      # Also downloads the pinned ffmpeg build and, on Windows, NDI's runtime installer (desktop/cache/).
+      - name: Stage the Node runtime, the server, ffmpeg and NDI
         run: node desktop/scripts/stage.mjs
 
-      - name: Test the staged server
+      # What the app's installer does on a machine without NDI (desktop/src-tauri/windows/hooks.nsh), so that the
+      # test below can receive NDI, and so that the silent options of NDI's installer are checked on every build.
+      - name: Install the NDI runtime, as the app's installer does
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath desktop/src-tauri/redist/NDI-Runtime.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          "NDI runtime installer exited with $($p.ExitCode)"
+          if (-not (Test-Path 'C:\Program Files\NDI\NDI 6 Runtime\v6\Processing.NDI.Lib.x64.dll')) { Write-Error 'The NDI runtime did not install'; exit 1 }
+
+      - name: Test the staged server (ffmpeg test pattern and NDI loopback included)
         run: node desktop/scripts/smoke.mjs
 
       - name: Updater configuration

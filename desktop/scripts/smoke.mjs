@@ -1,5 +1,8 @@
 // Starts the staged server with the staged Node runtime, the way the app does, and checks that it works:
-// mediasoup loads and its worker starts, the pages and the QR codes are served, and "quit" stops it cleanly.
+// mediasoup loads and its worker starts, the pages and the QR codes are served, the carried ffmpeg runs a test
+// pattern, an NDI source sent by the staged ndi.js comes back as a live source, and "quit" stops it cleanly.
+// NDI needs the NDI runtime on the build machine (the Windows job installs it the way the app's installer does;
+// the Mac app carries it). SMOKE_NO_NDI=1 skips that part. FFMPEG=path uses that ffmpeg instead of the carried one.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +17,7 @@ const env = { ...process.env, FS_DESKTOP: '1', DATA_DIR: data, PORT: String(port
 const child = spawn(path.join(tauri, 'binaries', node), ['server.js'], { cwd: path.join(tauri, 'server'), env, stdio: ['pipe', 'pipe', 'pipe'] });
 let out = '';
 const fail = (message) => { console.error(`smoke: FAILED: ${message}\n--- server output ---\n${out}`); child.kill(); process.exit(1); };
-const timer = setTimeout(() => fail('timed out'), 60000);
+const timer = setTimeout(() => fail('timed out'), 150000);
 const exited = new Promise((ok) => child.on('exit', ok));
 child.on('error', (e) => fail(e.message));
 child.stderr.on('data', (d) => { out += d; });
@@ -36,10 +39,41 @@ const caps = await post('/api/rtc/caps', { cid: 'smoke' });
 const codecs = caps.status === 200 ? ((await caps.json()).codecs || []).map((c) => c.mimeType) : [];
 expect(codecs.some((m) => /h264/i.test(m)), `the mediasoup router did not answer with H.264 (status ${caps.status})`);
 
+// Live sources: each must reach "live", which means mediasoup received its RTP.
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const state = async () => (await fetch(base + '/api/state')).json();
+async function becomesLive(id, what) {
+  let status = '';
+  for (let i = 0; i < 60; i++) {
+    status = (await state()).live.find((l) => l.id === id)?.status || 'gone';
+    if (status === 'live') return;
+    await sleep(500);
+  }
+  fail(`${what} did not go live (last status: ${status})`);
+}
+const ffmpegLine = /test pattern: ready \(ffmpeg ([^,]+), ([^)]+)\)/.exec(out);
+expect(ffmpegLine, 'ffmpeg was not found');
+if (!process.env.FFMPEG) expect(ffmpegLine[2] === 'bundled', `the server did not use the ffmpeg the app carries (${ffmpegLine[2]})`);
+const pattern = await (await post('/api/live', { name: 'Pattern', kind: 'test' })).json();
+await becomesLive(pattern.id, 'the test pattern');
+let ndiNote = 'NDI skipped (SMOKE_NO_NDI)';
+if (!process.env.SMOKE_NO_NDI) {
+  expect(/NDI \(ArtLux, TouchDesigner…\): ready/.test(out), 'the NDI runtime was not found');
+  const sender = spawn(path.join(tauri, 'binaries', node), ['ndi.js', 'send', 'Smoke test', '90'], { cwd: path.join(tauri, 'server'), stdio: 'ignore' });
+  try {
+    let name = '';
+    for (let i = 0; i < 10 && !name; i++) name = ((await (await fetch(base + '/api/ndi/sources')).json()).sources || []).find((s) => s.endsWith('(Smoke test)')) || '';
+    expect(name, 'the NDI test source sent by ndi.js is not listed');
+    const ndi = await (await post('/api/live', { name: 'NDI', kind: 'ndi', ndiName: name })).json();
+    await becomesLive(ndi.id, `the NDI source "${name}"`);
+    ndiNote = `NDI source "${name}" live`;
+  } finally { sender.kill(); }
+}
+
 child.stdin.write('quit\n');
 const code = await exited;
 expect(code === 0, `"quit" ended the server with code ${code}`);
 expect(fs.existsSync(path.join(data, 'state.json')), 'the state was not saved on the way out');
 clearTimeout(timer);
 fs.rmSync(data, { recursive: true, force: true });
-console.log(`smoke: OK (${node}; mediasoup worker started, H.264 router, pages and QR codes served, clean stop)`);
+console.log(`smoke: OK (${node}; mediasoup worker started, H.264 router, pages and QR codes served, ffmpeg ${ffmpegLine[1]} test pattern live, ${ndiNote}, clean stop)`);

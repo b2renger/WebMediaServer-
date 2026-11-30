@@ -1,6 +1,6 @@
 # Fragmented Screen — documentation
 
-Version 0.6 (prototype). New in this version: a desktop app for macOS and Windows, with an updater, and an application icon. Version 0.5 added a fit setting (fill, fit, stretch) and a rotation for each screen. Version 0.4 added OSC control and put the whole application in English. Version 0.3 added playlists, loop control and saved configurations. The code review of version 0.2 is in [REVIEW.md](REVIEW.md); what was added since has been tested but not independently reviewed.
+Version 0.6 (prototype). Since then: the desktop app carries ffmpeg; NDI is received without GStreamer, the way ArtLux does it (only NDI's free runtime is needed, and the Windows installer sets it up); the admin has a **Setup** section that says what is ready and how to get what is missing; ArtLux can send its outputs over NDI and drive the server from its OSC tracks. New in version 0.6: a desktop app for macOS and Windows, with an updater, and an application icon. Version 0.5 added a fit setting (fill, fit, stretch) and a rotation for each screen. Version 0.4 added OSC control and put the whole application in English. Version 0.3 added playlists, loop control and saved configurations. The code review of version 0.2 is in [REVIEW.md](REVIEW.md); what was added since has been tested but not independently reviewed.
 
 ## 1. How it works
 
@@ -13,18 +13,18 @@ A Node.js server, on the same local network as the devices, serves three pages:
 | QR codes | `/qr` | printable sheet, one QR code per screen |
 
 ```
-TouchDesigner ──RTSP/SRT (H.264)──→ ffmpeg (relay, no re-encoding) ──┐
-TouchDesigner ──NDI───────────────→ GStreamer (H.264 encoding) ──────┤→ mediasoup ──WebRTC──→ screen pages
-                                                                     │
-Video files (admin) ─────────────────────────────── HTTP ────────────┴──────────────────────→ screen pages
-                     server ──── live state (frames, sources) ──────────────────────────────→ screen pages
-TouchDesigner / show controller ──OSC (UDP)──→ server
+TouchDesigner ──RTSP/SRT (H.264)────→ ffmpeg (relay, no re-encoding) ────────┐
+ArtLux, TouchDesigner, OBS ──NDI────→ ndi.js (NDI runtime) → ffmpeg (H.264) ──┤→ mediasoup ──WebRTC──→ screen pages
+                                                                              │
+Video files (admin) ─────────────────────────────── HTTP ─────────────────────┴──────────────────────→ screen pages
+                     server ──── live state (frames, sources) ───────────────────────────────────────→ screen pages
+TouchDesigner, ArtLux, show controller ──OSC (UDP)──→ server
 ```
 
 There are two ways to get a picture onto a screen:
 
 - **File or playlist**: the page plays the files over HTTP and aligns its position on the server clock. The server does no encoding.
-- **Live source**: ffmpeg or GStreamer receives the stream and hands it to mediasoup, which redistributes it over WebRTC.
+- **Live source**: ffmpeg receives the stream (for NDI, from `ndi.js`, which receives it through the NDI runtime) and hands it to mediasoup, which redistributes it over WebRTC.
 
 ## 2. What has been tested, and what has not
 
@@ -40,12 +40,16 @@ There are two ways to get a picture onto a screen:
 | Page/server protocol for live sources (open, reconnect, close, no leak) | tested with a fake mediasoup and a fake WebRTC client |
 | Security: paths, command injection, cross-site requests, password | tested |
 | Real mediasoup: installs, its worker starts, the H.264 router answers | tested at every build on GitHub's machines: macOS (Apple Silicon and Intel) and Windows |
-| WebRTC with the real mediasoup, down to the picture on the pages | **not tested**; written and reviewed against mediasoup's documentation |
+| WebRTC with the real mediasoup, down to the picture on the pages | tested on Windows: an NDI source played on a screen page in Microsoft Edge (Playwright); not on phones |
 | Desktop app: builds into installers; launched on the build machine, it starts its server, opens the admin window, and the server stops when the app is killed | tested at every build on GitHub's machines: macOS (Apple Silicon and Intel) and Windows |
 | Desktop app: the control window (version, update check, progress, port, errors) | tested in Chromium with a stand-in for the app |
 | Desktop app on a real Mac or PC: installer, first-launch confirmation, firewall, updating from one version to the next | **not tested** |
 | RTSP from TouchDesigner | **not tested** with TouchDesigner (the ffmpeg command was checked by the reviewer against a minimal RTSP server) |
-| NDI through GStreamer | **not tested**; elements and properties checked against the GStreamer documentation |
+| NDI: list of sources, an ArtLux output (1264×680) and a loopback source received, encoded and live; a missing source reported as such | tested on Windows with the NDI 6.3 runtime and a running ArtLux |
+| NDI on a Mac (VideoToolbox encoding, the library the app carries) | tested at every build on GitHub's Mac machines (loopback source, see `smoke.mjs`); not on a real Mac |
+| NDI between two computers | **not tested**; same code as on one computer, the network part is NDI's own |
+| Carried ffmpeg, NDI runtime set up by the Windows installer | ffmpeg's download and checksum tested; running it, and the installer step, tested at every build on GitHub's machines only |
+| OSC from ArtLux's OSC tracks (one argument; `T`/`F` booleans) | tested with a sender written for the tests that sends what ArtLux sends, not with ArtLux itself |
 | macOS and Windows | start-up only, on GitHub's machines (see above). Everything else was developed and tested on Linux |
 | Real phones and tablets, Wi-Fi | **not tested** |
 
@@ -63,18 +67,28 @@ Suggested first run on a new machine: a video file, then the "Test pattern", the
 
 Without `npm install`, `node server.js` still starts, with video files only and without QR codes.
 
-At startup the terminal says which tools were found; the admin repeats it at the bottom of the **Live sources** section.
+At startup the terminal says which live sources are ready. The admin's **Setup** section says the same, and for anything missing, how to get it on this operating system. After installing something, click **Check again**: no need to restart the server.
 
 ### Tools for live sources
 
-| Source | Tool to install on the server |
-| --- | --- |
-| TouchDesigner over RTSP or SRT, test pattern | **ffmpeg** |
-| NDI | **GStreamer** with the NDI plugin (gst-plugins-rs), and the NDI runtime (NDI Tools or SDK) |
+| Source | Desktop app | `npm start` |
+| --- | --- | --- |
+| TouchDesigner over RTSP or SRT, test pattern | nothing to install: it carries ffmpeg | **ffmpeg** |
+| NDI (ArtLux, TouchDesigner, OBS…) | nothing to install: the Windows installer sets up the NDI runtime, the Mac app carries the NDI library | **ffmpeg** and the free **NDI runtime** |
 
-The server looks for `ffmpeg` and `gst-launch-1.0` in the PATH, then in the usual locations (Homebrew and the official GStreamer package on a Mac, `C:\gstreamer` on Windows). The `FFMPEG` and `GST_LAUNCH` variables give an exact path.
+Installing them for `npm start`:
 
-To check the NDI plugin: `gst-inspect-1.0 ndisrc`. The plugin loads the NDI library at run time; if it cannot find it, give its folder in the `NDI_RUNTIME_DIR_V6` (or `NDI_RUNTIME_DIR_V5`) variable.
+| System | ffmpeg | NDI runtime |
+| --- | --- | --- |
+| Windows | `winget install Gyan.FFmpeg` | `winget install NDI.NDIRuntime`, or [NDI's installer](https://ndi.link/NDIRedistV6). NDI Tools and ArtLux install it too |
+| macOS | `brew install ffmpeg` | the [NDI SDK for Apple](https://ndi.video/for-developers/ndi-sdk/) |
+| Linux | `sudo apt install ffmpeg` | the NDI SDK for Linux (`libndi.so.6`) |
+
+ffmpeg is looked for in the `FFMPEG` variable, then the copy the desktop app carries, the PATH, and the usual places (Homebrew on a Mac, winget's folder on Windows).
+
+NDI needs no plugin and nothing compiled: `ndi.js` loads the NDI library at run time (through the `koffi` module, installed by `npm install`), found where ArtLux finds it. In order: the `NDI_LIB` variable (exact path of the library), then on Windows the `NDI_RUNTIME_DIR_V6` folder (set by NDI's installer), `C:\Program Files\NDI\NDI 6 Runtime\v6` and the NDI SDK; on a Mac the library the app carries, then `/usr/local/lib` and `/Library/NDI SDK for Apple/lib/macOS`; on Linux `libndi.so.6` in the library path. A machine set up for ArtLux is set up for this server.
+
+`node ndi.js list` prints the NDI sources this machine sees; `node ndi.js send "Test"` publishes a moving test picture under that name, handy to check NDI between two computers.
 
 Firewall on the server machine: allow Node.js and the `mediasoup-worker` program, or open the HTTP port (8080), ports 40000–40999 over UDP and TCP, and the OSC port (9000, UDP). If the firewall blocks WebRTC, screens show "No video link to the server (firewall?)".
 
@@ -86,7 +100,7 @@ With a password set, OSC is only accepted from the addresses listed in `OSC_FROM
 
 ## 4. Desktop app (macOS and Windows)
 
-The desktop app is the same server in a window. Nothing else has to be installed to play video files: it carries its own Node.js runtime (version 26, the current long-term-support line), the server and mediasoup. ffmpeg and GStreamer are not included; live sources need them installed as described above.
+The desktop app is the same server in a window. Nothing else has to be installed, for video files or for live sources: it carries its own Node.js runtime (version 26, the current long-term-support line), the server, mediasoup and ffmpeg 9.0.2, and on a Mac the NDI library. On Windows its installer sets up NDI's free runtime when the machine does not have it yet (Windows asks for administrator rights for that step only; a machine that already has ArtLux or NDI Tools is left alone). What it carries, and under which licences: [NOTICE.md](NOTICE.md).
 
 It is built by GitHub from this repository, for Macs with Apple Silicon, Macs with an Intel processor, and Windows (64-bit). It needs macOS 13.5 or later, or Windows 10 or later: those are the systems Node.js 26 runs on.
 
@@ -102,6 +116,8 @@ The app is not signed with a paid developer certificate, so both systems ask for
 - **macOS**: opening the app is refused the first time. Open **System Settings → Privacy & Security**, scroll to the message about Fragmented Screen and click **Open Anyway**.
 - **Windows**: "Windows protected your PC" appears. Click **More info**, then **Run anyway**.
 - **Firewall**: when the system asks whether to allow incoming connections (for the app, for Node.js or for `mediasoup-worker`), allow them. Otherwise the tablets and phones cannot reach the server.
+- **Windows, NDI runtime**: during the installation, Windows may ask whether "NDI Runtime" may make changes: that is NDI's own installer. Accept it to receive NDI sources; declined, everything else works and the admin's **Setup** section says how to install it later.
+- **macOS, local network**: the first time the app looks for NDI sources, macOS asks whether it may find devices on the local network. Answer **Allow**, or the list of NDI sources stays empty (to change it later: System Settings → Privacy & Security → Local Network).
 
 ### The two windows
 
@@ -171,24 +187,24 @@ npm install
 npm run build
 ```
 
-The installers land in `desktop/src-tauri/target/release/bundle`. `node scripts/app-test.mjs` launches the app just built and checks that its server starts, that the admin window opens, and that the server stops when the app is killed; GitHub runs it after every build. `npm run build` first runs `scripts/stage.mjs`, which copies the Node runtime in use and the server into the app; `scripts/smoke.mjs` then checks that staged server.
+The installers land in `desktop/src-tauri/target/release/bundle`. `node scripts/app-test.mjs` launches the app just built and checks that its server starts, that the admin window opens, and that the server stops when the app is killed; GitHub runs it after every build. `npm run build` first runs `scripts/stage.mjs`, which copies the Node runtime in use and the server into the app, downloads the pinned ffmpeg build (its SHA-256 is checked; downloads are kept in `desktop/cache/`) and, on Windows, NDI's runtime installer (its signature must be NDI's). On a Mac, install the NDI SDK for Apple first: the app takes `libndi.dylib` from it. `scripts/smoke.mjs` then checks the staged server, including a test pattern and an NDI source sent and received on the build machine (`SMOKE_NO_NDI=1` skips the NDI part where no NDI runtime is installed).
 
 ### Limits
 
 - No developer certificates: the first-launch confirmations above. With an Apple Developer ID or a Windows certificate, Tauri can sign and notarise the builds; `hardenedRuntime` is off in `tauri.conf.json` and would have to be turned on, with entitlements for Node.js, for notarisation.
 - One copy of the app at a time: a second one finds the port taken.
-- ffmpeg and GStreamer are looked for in the PATH and in the usual places, as with `npm start`; on a Mac the app adds the Homebrew folders to the PATH it gives the server.
+- ffmpeg makes the app about 100 MB larger once installed (less to download: the installers are compressed). Its version only changes when the pinned build in `stage.mjs` is changed on purpose.
 
 ## 5. On a Mac
 
 The server is the same code as on Windows. What changes is how the picture leaves TouchDesigner.
 
 - **TouchDesigner on a Mac**: the Video Stream Out TOP requires Windows and an Nvidia card, so there is no RTSP or SRT. That leaves **NDI**: an NDI Out TOP in TouchDesigner, and a source of kind "NDI" in the admin.
-- With NDI the server does the encoding. On a Mac it uses Apple's hardware encoder (VideoToolbox, the `vtenc_h264` element). Each NDI source costs one decode and one encode: how many can run at once depends on the machine. Start with one and watch the load.
-- **TouchDesigner on an Nvidia PC and the server on a Mac**: RTSP works, with only ffmpeg on the Mac.
+- With NDI the server does the encoding. On a Mac it uses Apple's encoder (VideoToolbox, through ffmpeg's `h264_videotoolbox`). Each NDI source costs one decode and one encode: how many can run at once depends on the machine. Start with one and watch the load.
+- **TouchDesigner on an Nvidia PC and the server on a Mac**: RTSP works.
 - Video files and playlists need no tool at all: that mode works on a Mac with nothing but Node.js.
 
-Typical Mac install: Node.js, then ffmpeg (for the test pattern) and GStreamer with its NDI plugin. It has not been checked whether the official GStreamer package for macOS already includes the NDI plugin: `gst-inspect-1.0 ndisrc` tells. If it is missing, it is built from gst-plugins-rs.
+Typical Mac install: the desktop app, nothing else. With `npm start`: Node.js, ffmpeg (`brew install ffmpeg`) and the NDI SDK for Apple.
 
 ## 6. Using it
 
@@ -305,7 +321,9 @@ The server listens for OSC messages on UDP port 9000 (`OSC_PORT` to change it, `
 | `/fs/loop` | 0 or 1 | loop playback |
 | `/fs/identify` | 0 or 1 | shows the numbers on the screens |
 | `/fs/restart` | | restarts playback in sync |
+| `/fs/play/Aurora`, `/fs/scene/Evening hall`, `/fs/screen/3/play/Aurora` | 1 or true | the name at the end of the address, for senders that only send numbers (ArtLux OSC tracks) |
 
+- **Firing once**: play, stop, scene and restart fire with no value or a true one (1, `T`, "on"). 0 or false is ignored, so a button or a bool track that sends 1 when it goes on and 0 when it goes off fires once.
 - **Media names**: the name of a video (with or without its extension), of a playlist or of a live source, case-insensitive. To settle an ambiguity: `file:name`, `playlist:name` or `live:name`.
 - **`/fs/play`** follows the current mode: in split-image mode it changes the shared source; in one-content-per-screen mode it gives the media to every screen.
 - **`/fs/screen/N/play`** gives that screen its own start time: the others keep playing undisturbed. `/fs/restart` puts everyone back together. It shows in one-content-per-screen mode.
@@ -325,6 +343,25 @@ op('oscout1').sendOSC('/fs/screen/3/rotate', [90])
 ```
 
 An OSC Out CHOP can drive the numeric addresses (frames, loop): it sends each channel under its channel name. Check the exact address it produces in the admin's OSC log.
+
+### From ArtLux's OSC tracks
+
+An ArtLux OSC track sends its curve as OSC, one number per message. Set the track's destination to the server's address and OSC port (the admin's **Setup** section shows it, for example `192.168.1.20:9000`), then:
+
+| What | Track type | Address | Curve |
+| --- | --- | --- | --- |
+| play a video, playlist or live source everywhere | bool | `/fs/play/Aurora` | a step to 1 where it should start |
+| load a configuration | bool | `/fs/scene/Evening hall` | a step to 1 |
+| play on one screen | bool | `/fs/screen/3/play/Aurora` | a step to 1 |
+| clear every screen | bool | `/fs/stop` | a step to 1 |
+| move or resize a frame | float, range 0–1 | `/fs/screen/3/x`, `/y`, `/w` | any curve |
+| turn a screen | int, range 0–270 | `/fs/screen/3/rotate` | holds at 0, 90, 180 or 270 |
+| split image or one content per screen | bool | `/fs/mode` | 0 split image, 1 one content per screen |
+| loop, show numbers | bool | `/fs/loop`, `/fs/identify` | 0 or 1 |
+
+- Leave **Re-send every** off on play, scene and stop tracks: each re-send fires again, and a video restarts from the beginning.
+- A name with spaces works in the address (ArtLux sends it as typed). Names are case-insensitive, as everywhere in OSC here.
+- Each message ArtLux sends appears in the admin's OSC log with its outcome, including "ignored" for the 0 that follows a step back down.
 
 ## 8. Live from TouchDesigner over RTSP or SRT (Windows, Nvidia card)
 
@@ -355,11 +392,33 @@ One live source per line in the **Live sources** section.
 - "One content per screen" mode: each screen picks its live source.
 - "Split image" mode: one source at a time.
 
-## 9. Live over NDI (Mac or Windows)
+## 9. Live over NDI (ArtLux, TouchDesigner, OBS…)
 
-**Live sources** section, kind "NDI", with the exact source name as NDI Studio Monitor shows it, for example `MACHINE (TouchDesigner)`. The name may only contain letters, digits, spaces and the characters `. _ ( ) - # & + , : @`.
+**Live sources** section, kind "NDI": the server looks for two seconds and lists the sources it sees (**↻ Find** looks again). Pick one; the part in brackets becomes the display name. A source not visible yet can be typed by its exact name, as NDI Studio Monitor shows it, for example `MACHINE (TouchDesigner)`.
 
-The server decodes NDI and encodes it to H.264 at 4 Mbit/s: VideoToolbox on a Mac, x264 (CPU) elsewhere. The `GST_ENCODER` variable replaces that part of the GStreamer pipeline. It must produce H.264 with no B-frames and one keyframe per second.
+The source can run on the server's own computer or on another one of the same network. The server decodes it and encodes it to H.264 at 4 Mbit/s: VideoToolbox on a Mac, x264 (CPU) elsewhere. A source larger than 1920×1080 is scaled down to fit, keeping its shape: that is what phones and tablets decode. The `NDI_ENCODER` variable replaces the encoder part of ffmpeg's command line; it must produce H.264 with no B-frames and one keyframe per second.
+
+Each NDI source runs in its own process (`ndi.js`): a problem inside the NDI library stops that source, not the server, and the server starts it again.
+
+### From ArtLux
+
+1. In ArtLux, open **Outputs**, click the gear of an output and tick **Send as NDI**. ArtLux publishes it as `MACHINE (ArtLux — surface name)`, at most 720p (1080p in ArtLux's Broadcast mode).
+2. In the admin, add a live source of kind NDI and pick it in the list.
+
+ArtLux and this server can share a computer, or each have their own on the same network. ArtLux's Windows installer and this app's install the same NDI runtime: a machine set up for one is set up for the other. To drive the server from ArtLux's timeline, see "From ArtLux's OSC tracks" in the OSC section.
+
+### From another computer
+
+NDI finds sources by itself on the local network. When a source does not appear, or appears but stays black, the cause is almost always the network, and the fix is made there:
+
+- **Same subnet.** Discovery (mDNS) does not cross routers or VLANs. Put both computers on the same subnet, or run an NDI Discovery Server and enter its address in **NDI Access Manager** on both: the runtime honours it, so this server does too.
+- **Multicast filtered.** A managed switch with IGMP snooping and no querier, or a "block multicast" rule, breaks discovery while everything else works.
+- **Firewall.** Allow the app (or Node.js) on private networks. Windows applies rules per network profile: an adapter that switches to *Public* takes the allow rule away.
+- **VPN.** The source can be listed while its picture never arrives: the connection goes out through the VPN. The admin then says "connected to the NDI source, but no picture arrives". Turn the VPN off and add the source again.
+- **Wi-Fi.** An HD NDI stream takes 100 Mbit/s or more and dislikes jitter: use cable for the sending and the receiving computer.
+- **On a Mac**, the app must be allowed to use the local network (see "First launch" in the "Desktop app" section).
+
+To check the network on its own: `node ndi.js send "Test"` on one computer, NDI Studio Monitor (NDI Tools, free) or `node ndi.js list` on the other. If NDI Studio Monitor cannot see a source either, nothing in this server will change that.
 
 ## 10. What the server does when something breaks
 
@@ -370,7 +429,9 @@ The server decodes NDI and encodes it to H.264 at 4 Mbit/s: VideoToolbox on a Ma
 - **A passing glitch** (a few seconds) is not displayed on the screen: a message only appears if it lasts more than 8 seconds.
 - **The state file is damaged** (power cut): it is set aside, and the server falls back to the backup made at the previous startup.
 - **The server restarts**: screens, frames, sources and device sizes are read back from `data/state.json`; pages reconnect by themselves.
-- **The server stops**: it also stops ffmpeg and GStreamer.
+- **An NDI source cannot be found, or sends nothing**, for 12 seconds: the admin says which ("not found on the network", or "connected, but no picture arrives") and the server tries again.
+- **An NDI source changes picture size**: its receiver starts again at the new size; screens reconnect by themselves.
+- **The server stops**: it also stops ffmpeg and the NDI receivers. An NDI receiver whose server has gone (even after a crash) stops by itself.
 - **The OSC port is taken** by another program: the admin says so, and the server tries again every 5 seconds.
 
 Live source statuses in the admin: `starting`, `waiting for the stream` (tool running, no picture yet), `live`, `error: …`.
@@ -399,10 +460,10 @@ Environment variables, set before `npm start` (in the desktop app: only the port
 | `OSC_PORT` | UDP port for OSC, 0 to disable | 9000 |
 | `OSC_FROM` | addresses allowed to send OSC, comma-separated | everyone |
 | `CONFIG` | configuration loaded at startup | none |
-| `FFMPEG` | path to ffmpeg | automatic search |
-| `GST_LAUNCH` | path to `gst-launch-1.0` | automatic search |
+| `FFMPEG` | path to ffmpeg | the app's own, then automatic search |
+| `NDI_LIB` | path to the NDI library (`Processing.NDI.Lib.x64.dll`, `libndi.dylib`, `libndi.so.6`) | automatic search, as ArtLux |
 | `FFMPEG_ENCODER` | encoder for the test pattern | libx264, 2 Mbit/s |
-| `GST_ENCODER` | encoder for NDI | `vtenc_h264` on a Mac, `x264enc` elsewhere |
+| `NDI_ENCODER` | encoder for NDI (ffmpeg options) | `h264_videotoolbox` on a Mac, libx264 elsewhere, 4 Mbit/s |
 | `RTC_MIN_PORT`, `RTC_MAX_PORT` | WebRTC ports | 40000–40999 |
 | `MAX_UPLOAD_MB` | maximum size of an uploaded video | 4096 |
 | `DATA_DIR` | folder for videos, state and configurations | `./data` |
@@ -414,9 +475,14 @@ Environment variables, set before `npm start` (in the desktop app: only the port
 | The QR code opens nothing | the device is not on the same network, or the **Server address** chosen in the admin is the wrong one |
 | No QR codes in the admin | `npm install` was not run |
 | "Live sources disabled" in the admin | mediasoup is not installed (`npm install`) |
+| A kind of live source is greyed out, "(see Setup)" | the **Setup** section of the admin says what is missing and how to install it; then **Check again** |
 | Live source in "error: ffmpeg not found" | install ffmpeg, or give its path in `FFMPEG` |
+| Live source in "error: NDI runtime not found" | install the NDI runtime (see "Tools for live sources"), then **Check again** |
 | Live source in "error: source unreachable or stopped" | TouchDesigner is not sending, or the address is wrong |
-| Live source stuck on "waiting for the stream" | the tool receives nothing: wrong NDI name, source stopped |
+| Live source in "error: NDI source … not found on the network" | the sender is off, the name changed, or the network hides it: "From another computer" in the NDI section |
+| Live source in "error: connected to the NDI source, but no picture arrives" | a VPN or a firewall: "From another computer" in the NDI section |
+| No NDI source in the list | same as above; on a Mac, the local network permission ("Desktop app", "First launch") |
+| Live source stuck on "waiting for the stream" | the tool receives nothing: source stopped |
 | Live source is "live" but screens are black | try the test pattern; then check Profile Baseline, B-Frames 0, Keyframe Interval |
 | "No video link to the server (firewall?)" | allow `mediasoup-worker` in the server's firewall; check the **Server address** |
 | "mediasoup-client missing" on a screen | run `npm run build` |
@@ -451,14 +517,17 @@ Environment variables, set before `npm start` (in the desktop app: only the port
 | File | Contents |
 | --- | --- |
 | `server.js` | HTTP server, state, uploads, API, configurations, OSC commands |
-| `live.js` | mediasoup, launching and watching ffmpeg and GStreamer |
+| `live.js` | mediasoup, finding ffmpeg and the NDI runtime, launching and watching ffmpeg and the NDI receivers |
+| `ndi.js` | NDI through the NDI runtime, loaded at run time (koffi): probe, list of sources, receiver feeding ffmpeg, test sender |
 | `osc.js` | OSC decoder and UDP listener |
 | `public/player.js` | common clock, synchronised playback, playlists, WebRTC reception |
 | `public/screen.html` | screen page: framing, fit, rotation |
 | `public/admin.html` | admin interface |
 | `desktop/src-tauri/src/main.rs` | desktop app: starts and stops the server, windows, update check and install |
 | `desktop/ui/index.html` | desktop app: the control window |
-| `desktop/scripts/stage.mjs`, `smoke.mjs`, `ci-config.mjs` | desktop app: what goes into the package, its test, the updater settings of a build |
+| `desktop/scripts/stage.mjs`, `smoke.mjs`, `ci-config.mjs` | desktop app: what goes into the package (with ffmpeg and NDI), its test, the updater settings of a build |
+| `desktop/src-tauri/windows/hooks.nsh`, `desktop/src-tauri/Info.plist` | desktop app: the Windows installer's NDI runtime step; the Mac app's local network permission |
+| `NOTICE.md` | third-party software the desktop app carries, and their licences |
 | `desktop/icon/make_icon.py` | draws the icon in every size |
 | `.github/workflows/desktop.yml` | builds the installers on GitHub |
 
@@ -473,6 +542,8 @@ Main API (JSON; POST requests must carry `content-type: application/json`):
 | `POST /api/settings` `{mode, mosaicSource, loop, identify, host, restart}` | playback settings |
 | `PUT /api/media/<name>` | upload a video (raw body) |
 | `POST /api/live` `{name, kind, url, ndiName}` | declare a live source (`kind`: `stream`, `ndi`, `test`) |
+| `GET /api/ndi/sources` | NDI sources seen from the server: `{sources: [...]}`, with `error` if NDI is unavailable |
+| `POST /api/tools/check` | look for ffmpeg and the NDI runtime again; answers once done |
 | `POST /api/playlists` `{name}`, `POST /api/playlists/<id>` `{name, items}` | create a playlist, change its name or its list of videos |
 | `POST /api/configs` `{name}` | save the current configuration |
 | `POST /api/configs/load` `{name}` | load a configuration live |

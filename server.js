@@ -8,7 +8,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { createLive, NDI_NAME } from './live.js';
+import { createLive, listNdiSources, NDI_NAME } from './live.js';
 import { startOsc } from './osc.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -152,7 +152,9 @@ function adminView() {
     baseUrl: baseUrl(), host: hostIp(), addresses: addresses(), hostLocked: !!(process.env.BASE_URL || process.env.HOST_IP),
     liveAvailable: !!live, qrAvailable: !!QR, media,
     admins: [...clients.values()].filter((c) => !c.screenId).length,      // admin pages currently open
-    tools: live ? { ffmpeg: !!live.tools.ffmpeg, gst: !!live.tools.gst, ndi: live.tools.ndi } : null,
+    // What live sources can use on this machine, for the admin's Setup section.
+    tools: live ? { checking: live.checking, ffmpeg: live.tools.ffmpeg && { from: live.tools.ffmpeg.from, version: live.tools.ffmpeg.version }, ndi: live.tools.ndi } : null,
+    platform: process.platform, desktop: !!process.env.FS_DESKTOP,
     rtc: live ? live.counts().transports : 0,
     screens: state.screens.map((s) => ({ ...s, source: resolve(s.source), online: online[s.id] || 0, err: online[s.id] ? screenErr.get(s.id) || '' : '' })),
     live: state.live.map((l) => ({ ...l, url: maskUrl(l.url || ''), ...(live ? live.info(l.id) : { status: 'unavailable', gen: 0 }) })),
@@ -301,7 +303,7 @@ function liveDef(b) {
   if (kind === 'ndi') {
     l.ndiName = String(b.ndiName || '').trim();
     if (!l.ndiName) throw new HttpError(400, 'NDI source name missing');
-    if (!NDI_NAME.test(l.ndiName)) throw new HttpError(400, 'NDI name rejected: letters, digits, spaces and . _ ( ) - # & + , : @ only');
+    if (!NDI_NAME.test(l.ndiName)) throw new HttpError(400, 'NDI name rejected: 200 printable characters at most');
   }
   if (kind === 'stream') {
     l.url = String(b.url || '').trim().slice(0, 300);
@@ -441,6 +443,11 @@ async function route(req, res) {
     if (p.startsWith('/media/')) return sendFile(req, res, MEDIA, p.slice(7));
     if (p === '/api/time') return json(res, { now: Date.now() });
     if (p === '/api/state') { admin(req); return json(res, adminView()); }
+    if (p === '/api/ndi/sources') {          // NDI sources seen on the network, for the admin's picker
+      admin(req);
+      if (!live) throw new HttpError(400, 'live sources unavailable: mediasoup is not installed');
+      return json(res, await listNdiSources());
+    }
     if ((m = /^\/api\/qr\/(\d+)\.svg$/.exec(p))) {
       admin(req);
       if (!QR) return fail(res, 404, 'qrcode module not installed');
@@ -584,6 +591,12 @@ async function route(req, res) {
   if (M !== 'POST') return fail(res, 404, 'not found');
   const b = await body(req);
 
+  if (p === '/api/tools/check') {        // "Check again": look for ffmpeg and the NDI runtime anew
+    if (!live) throw new HttpError(400, 'live sources unavailable: mediasoup is not installed');
+    await live.recheck();
+    return json(res, {});
+  }
+
   if (p === '/api/screens') {            // add n screens
     const n = Math.round(num(b.count, 1, 100, 1));
     if (state.screens.length + n > 500) throw new HttpError(400, 'too many screens');
@@ -698,8 +711,17 @@ async function oscCommand(address, args) {
   const text = () => { if (typeof args[0] !== 'string' || !args[0].trim()) throw new HttpError(400, 'a name (string) is expected'); return args[0].trim(); };
   const value = (i = 0) => { const v = typeof args[i] === 'boolean' ? +args[i] : args[i]; if (typeof v !== 'number' || !Number.isFinite(v)) throw new HttpError(400, 'a number is expected'); return v; };
   const flag = () => (args.length === 0 ? true : typeof args[0] === 'string' ? !/^(0|false|off|no)$/i.test(args[0].trim()) : !!args[0]);
+  // Commands that fire (play, stop, restart, scene) only do so with no value or a true one. A sender that sends 1
+  // when a button goes down and 0 when it comes back up (ArtLux bool tracks, TouchDesigner buttons) fires once.
+  const IGNORED = 'ignored: 0 / false (send 1, true or no value to fire)';
   const a = address.replace(/\/+$/, '').toLowerCase();
   let m;
+  // The name can also end the address, for senders that only send numbers (ArtLux OSC tracks):
+  // "/fs/play/Aurora 1" is "/fs/play Aurora".
+  if ((m = /^(\/fs\/(?:scene|config|play|screen\/\d+\/play))\/(.+)$/i.exec(address.replace(/\/+$/, '')))) {
+    return flag() ? oscCommand(m[1], [m[2]]) : IGNORED;
+  }
+  if ((a === '/fs/stop' || a === '/fs/restart' || /^\/fs\/screen\/\d+\/stop$/.test(a)) && !flag()) return IGNORED;
   if (a === '/fs/scene' || a === '/fs/config') {
     const name = cfgName(text());
     const warnings = await applyConfig(await readConfig(name), name);
@@ -808,7 +830,12 @@ server.on('error', (e) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Admin: ${baseUrl()}/admin${ADMIN_PASSWORD ? ' (password protected)' : ''}`);
   if (!live) console.log('Live sources: disabled (mediasoup not installed, run "npm install").');
-  else console.log(`Live sources: enabled — ffmpeg ${live.tools.ffmpeg ? 'found' : 'MISSING'}, GStreamer ${live.tools.gst ? 'found' : 'missing'}, NDI plugin ${live.tools.ndi ? 'found' : 'missing'}.`);
+  else {
+    const { ffmpeg, ndi } = live.tools;
+    console.log('Live sources: enabled.');
+    console.log(`  TouchDesigner (RTSP / SRT), test pattern: ${ffmpeg ? `ready (ffmpeg ${ffmpeg.version}, ${ffmpeg.from})` : 'NOT AVAILABLE: ffmpeg not found (see the Setup section of the admin)'}`);
+    console.log(`  NDI (ArtLux, TouchDesigner…): ${!ffmpeg ? 'NOT AVAILABLE: needs ffmpeg' : ndi.ok ? `ready (${ndi.version})` : `NOT AVAILABLE: ${ndi.why} (see the Setup section of the admin)`}`);
+  }
   console.log(`QR codes: ${QR ? 'enabled' : 'disabled (run "npm install")'}.`);
   if (!osc.active && osc.why) console.log(`OSC: ${osc.why}.`);
   if (process.env.FS_DESKTOP) console.log(`FS_READY ${PORT}`);          // read by the desktop app

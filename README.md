@@ -7,9 +7,9 @@ A media server that plays video on dozens of web pages (tablets, phones) on the 
 - **Split image**: one source, each screen shows a frame of it; frames can be moved live from the admin page or over OSC.
 - **One content per screen**: each screen has its own source, full screen: cropped to fill, fitted with black bars, or stretched.
 - **Any shape of screen**: portrait or landscape, phones and tablets mixed; a screen mounted sideways or upside down can have its picture turned by quarter turns.
-- **Sources**: video files and playlists (synchronised, looping or not), TouchDesigner over RTSP or SRT, NDI.
+- **Sources**: video files and playlists (synchronised, looping or not), TouchDesigner over RTSP or SRT, NDI from this computer or another one on the network (ArtLux, TouchDesigner, OBS…).
 - **Configurations**: saved under a name, loaded live without restarting.
-- **OSC**: play any media, load a configuration or move frames from TouchDesigner or a show controller.
+- **OSC**: play any media, load a configuration or move frames from TouchDesigner, ArtLux's OSC tracks or a show controller.
 - **QR codes**: one per screen, plus a printable sheet (`/qr`).
 - **Desktop app**: the server in a window, for macOS and Windows, with its version and a **Check for updates** button.
 
@@ -52,7 +52,7 @@ Then open the "Admin" address printed in the terminal.
 
 **As a desktop app**: installers for macOS and Windows are built by GitHub from this repository. See "Desktop app" in the documentation for where to download them, the confirmation asked at first launch, and how updates work.
 
-For live sources: ffmpeg (RTSP, SRT, test pattern); GStreamer with the NDI plugin (NDI only).
+Live sources: the desktop app needs nothing else (it carries ffmpeg; its Windows installer sets up the free NDI runtime, its Mac version carries it). With Node.js, install ffmpeg, and the NDI runtime for NDI. The admin's **Setup** section says what is ready and how to get what is missing.
 
 Full documentation, including what has and has not been tested: [DOCUMENTATION.md](DOCUMENTATION.md). Code review notes: [REVIEW.md](REVIEW.md).
 
