@@ -132,10 +132,14 @@ if (process.platform === 'win32') {
   const redist = path.join(tauri, 'redist');
   fs.rmSync(redist, { recursive: true, force: true });
   fs.mkdirSync(redist, { recursive: true });
+  // Windows PowerShell started from PowerShell 7 (GitHub's default shell) inherits its PSModulePath, finds
+  // PowerShell 7's copy of the module that holds Get-AuthenticodeSignature first, and cannot load it:
+  // it is started without that variable, so it uses its own modules.
+  const psEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'psmodulepath'));
   const signedByNdi = (file) => {
     try {
       const ps = `$s = Get-AuthenticodeSignature -LiteralPath '${file.replace(/'/g, "''")}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`;
-      const [status, subject] = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]).toString().trim().split('|');
+      const [status, subject] = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { env: psEnv }).toString().trim().split('|');
       return status === 'Valid' && /vizrt|newtek|\bndi\b/i.test(subject);
     } catch { return false; }
   };
