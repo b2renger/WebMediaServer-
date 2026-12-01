@@ -224,7 +224,7 @@ If the server has several network interfaces, choose under **Server address** th
 A browser never goes full screen by itself when a page opens, whether from a QR code or a link: it requires a tap from the person holding the device. So:
 
 - **One tap**: right after the QR code is scanned the page shows "Tap for full screen" for 20 seconds. Tap anywhere and the page takes the whole screen.
-- **iPhone**: Safari on iPhone may not offer full screen for a page at all. The page then says so, and the way round is the share menu, "Add to Home Screen": opened from that icon, the page has no browser bars.
+- **iPhone**: Safari on iPhone cannot put a web page full screen; Apple allows it on iPad only. (Some iOS versions have the full-screen function but it does nothing; the page checks whether a tap actually worked.) The page says so and gives the way round: **Share** (under "…" on recent iPhones), **Add to Home Screen**, then open "Screen 3" from the home screen. Opened from that icon, the page has no Safari bars; only the clock and battery stay, over the picture. Do it once per iPhone: the icon keeps that screen's address.
 - **Home screen icon**: each screen page declares itself as a web app that opens full screen, with its own name ("Screen 3"). On Android, Chrome only installs it that way when the server is reached over HTTPS; over plain HTTP the icon opens an ordinary browser tab.
 - **True kiosk** (device locked on the page, no way out): that is a device setting, not something a web page can do. On Android, a kiosk browser app started on the screen's address; on iPad and iPhone, Guided Access on top of the home screen icon; on a computer, Chrome started with `--kiosk` followed by the address. These were not tried with this project.
 
@@ -489,7 +489,7 @@ Environment variables, set before `npm start` (in the desktop app: only the port
 | "This device cannot play H.264 over WebRTC" | browser without an H.264 decoder; try an up-to-date Chrome or Safari |
 | "Video cannot be played on this device" | format not supported by that browser; prefer MP4 H.264 |
 | A video does not start on a device | tap the screen once |
-| The page does not go full screen after scanning the QR code | tap it once; on an iPhone, use "Add to Home Screen" |
+| The page does not go full screen after scanning the QR code | tap it once; on an iPhone, tapping cannot work: Share, "Add to Home Screen", and open the screen from its icon ("Full screen and kiosk") |
 | The picture is sideways or upside down on a screen | set that screen's rotation in the admin's screen list |
 | A screen shows only the middle of its video, or black bars around it | that screen's Fill / Fit / Stretch setting, in one-content-per-screen mode |
 | A frame changed shape by itself | the device was turned, or its browser bars appeared or went away: the frame follows the shape of the window |

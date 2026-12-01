@@ -116,25 +116,34 @@ function keepAwake() {
   navigator.wakeLock.request('screen').then(function (l) { lock = l; }, function () {});
 }
 // A browser never goes full screen by itself when a page opens: it takes a tap. Say so, briefly.
-// On an iPhone the page cannot go full screen at all; opened from the home screen, it has no browser bars.
-var hint = document.getElementById('hint'), root = document.documentElement;
-var canFull = !!(root.requestFullscreen || root.webkitRequestFullscreen);
+// Safari on an iPhone cannot put a page full screen (Apple allows it on iPad only). Some iOS versions still
+// have the function, which then does nothing: what counts is fullscreenEnabled, and whether a tap worked.
+// Opened from a home-screen icon, the page has no browser bars: that is the iPhone's full screen.
+var hint = document.getElementById('hint'), root = document.documentElement, hintTimer;
+var fsEnabled = 'fullscreenEnabled' in document ? document.fullscreenEnabled : document.webkitFullscreenEnabled;   // the standard answer wins
+var canFull = !!(fsEnabled && (root.requestFullscreen || root.webkitRequestFullscreen));
 var standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches);
+var IPHONE = /iPhone|iPod/.test(navigator.userAgent);
+var HOME = 'No full screen in Safari on iPhone: tap Share (under "…" on recent iPhones), then "Add to Home Screen", and open "Screen ' + id + '" from the home screen';
 var link = document.createElement('link'); link.rel = 'manifest'; link.href = '/s/' + id + '/manifest.webmanifest'; document.head.appendChild(link);
-if (!standalone) {
-  hint.textContent = canFull ? 'Tap for full screen' : 'For full screen: Share, then "Add to Home Screen"';
-  hint.hidden = false;
-  setTimeout(function () { hint.hidden = true; }, 20000);
+function showHint(text, ms) {
+  hint.textContent = text; hint.hidden = false;
+  clearTimeout(hintTimer); hintTimer = setTimeout(function () { hint.hidden = true; }, ms);
 }
+function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+if (!standalone) showHint(canFull ? 'Tap for full screen' : HOME, 20000);
 
 var lastTap = 0;
 function tap() {
   hint.hidden = true;
   if (Date.now() - lastTap < 500) return;      // touchend then click: handle it once
   lastTap = Date.now();
-  var el = document.documentElement, fs = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (fs && !(document.fullscreenElement || document.webkitFullscreenElement)) {
-    try { var r = fs.call(el); if (r && r.catch) r.catch(function () {}); } catch (e) { /* refused */ }
+  var fs = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (!isFull()) {
+    if (canFull) { try { var r = fs.call(root); if (r && r.catch) r.catch(function () {}); } catch (e) { /* refused */ } }
+    // Still not full screen a moment later (refused, or a function that does nothing): say what works instead.
+    // Not from a home-screen icon: there the page already has no browser bars.
+    if (!standalone) setTimeout(function () { if (!isFull()) showHint(IPHONE || !canFull ? HOME : 'This browser refused full screen', 12000); }, 1000);
   }
   keepAwake();
   // Restart playback if the browser had blocked it.
