@@ -102,7 +102,7 @@ With a password set, OSC is only accepted from the addresses listed in `OSC_FROM
 
 The desktop app is the same server in a window. Nothing else has to be installed, for video files or for live sources: it carries its own Node.js runtime (version 26, the current long-term-support line), the server, mediasoup and ffmpeg 9.0.2, and on a Mac the NDI library. On Windows its installer sets up NDI's free runtime when the machine does not have it yet (Windows asks for administrator rights for that step only; a machine that already has ArtLux or NDI Tools is left alone). What it carries, and under which licences: [NOTICE.md](NOTICE.md).
 
-It is built by GitHub from this repository, for Macs with Apple Silicon, Macs with an Intel processor, and Windows (64-bit). It needs macOS 13.5 or later, or Windows 10 or later: those are the systems Node.js 26 runs on.
+It is built by GitHub from this repository, for Macs with Apple Silicon, Macs with an Intel processor, and Windows (64-bit). It needs macOS 15.0 (Sequoia) or later, or Windows 10 or later. On a Mac the limit comes from mediasoup's worker, the program that relays live sources: its ready-made build for Apple Silicon needs macOS 15, and the build compiles the one for Intel with the same limit (the other parts it carries run on macOS 13.5). An older Mac refuses to open the app, with a message giving the version it needs.
 
 ### Getting it
 

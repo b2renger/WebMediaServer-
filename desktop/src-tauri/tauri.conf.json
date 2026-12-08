@@ -41,7 +41,7 @@
     "macOS": {
       "signingIdentity": "-",
       "hardenedRuntime": false,
-      "minimumSystemVersion": "13.5"
+      "minimumSystemVersion": "15.0"
     }
   }
 }
