@@ -46,6 +46,7 @@ There are two ways to get a picture onto a screen:
 | Desktop app on a real Mac or PC: installer, first-launch confirmation, firewall, updating from one version to the next | **not tested** |
 | RTSP from TouchDesigner | **not tested** with TouchDesigner (the ffmpeg command was checked by the reviewer against a minimal RTSP server) |
 | NDI: list of sources, an ArtLux output (1264×680) and a loopback source received, encoded and live; a missing source reported as such | tested on Windows with the NDI 6.3 runtime and a running ArtLux |
+| NDI at 1080p and 720p, 60 pictures per second, towards ten receivers: nothing lost on the server, one keyframe per second, a sender slower than it announces encoded without repeated pictures; delay on the screens measured on pages in Microsoft Edge | tested on Windows with x264 and senders written for the tests; not with TouchDesigner, not with VideoToolbox |
 | NDI on a Mac (VideoToolbox encoding, the library the app carries) | tested at every build on GitHub's Mac machines (loopback source, see `smoke.mjs`); not on a real Mac |
 | NDI between two computers | **not tested**; same code as on one computer, the network part is NDI's own |
 | Carried ffmpeg, NDI runtime set up by the Windows installer | ffmpeg's download and checksum tested; running it, and the installer step, tested at every build on GitHub's machines only |
@@ -396,7 +397,7 @@ One live source per line in the **Live sources** section.
 
 **Live sources** section, kind "NDI": the server looks for two seconds and lists the sources it sees (**↻ Find** looks again). Pick one; the part in brackets becomes the display name. A source not visible yet can be typed by its exact name, as NDI Studio Monitor shows it, for example `MACHINE (TouchDesigner)`.
 
-The source can run on the server's own computer or on another one of the same network. The server decodes it and encodes it to H.264 at 4 Mbit/s: VideoToolbox on a Mac, x264 (CPU) elsewhere. A source larger than 1920×1080 is scaled down to fit, keeping its shape: that is what phones and tablets decode. The `NDI_ENCODER` variable replaces the encoder part of ffmpeg's command line; it must produce H.264 with no B-frames and one keyframe per second.
+The source can run on the server's own computer or on another one of the same network. The server decodes it and encodes it to H.264 at 4 Mbit/s: VideoToolbox on a Mac, x264 (CPU) elsewhere. A source larger than 1920×1080 is scaled down to fit, keeping its shape: that is what phones and tablets decode. The source keeps its own frame rate, with one keyframe per second whatever that rate is. The `NDI_ENCODER` variable replaces the encoder part of ffmpeg's command line; it must produce H.264 with no B-frames, and needs no `-g`: the server adds the one keyframe per second (a `-g` given there is kept).
 
 Each NDI source runs in its own process (`ndi.js`): a problem inside the NDI library stops that source, not the server, and the server starts it again.
 
@@ -406,6 +407,24 @@ Each NDI source runs in its own process (`ndi.js`): a problem inside the NDI lib
 2. In the admin, add a live source of kind NDI and pick it in the list.
 
 ArtLux and this server can share a computer, or each have their own on the same network. ArtLux's Windows installer and this app's install the same NDI runtime: a machine set up for one is set up for the other. To drive the server from ArtLux's timeline, see "From ArtLux's OSC tracks" in the OSC section.
+
+### Smooth and reactive live video
+
+The **Live sources** section of the admin shows, every two seconds, how the video is getting through:
+
+- per source, the bitrate received from the encoder, and the packets lost **on the server's own computer**, before any screen. It should say "nothing lost": a packet lost there freezes every screen until the next keyframe;
+- per screen, the share of packets it reported **lost** (Wi-Fi; most are sent again in time), its **stalls** (times its picture stayed stuck until the next keyframe, one second at most) and the round trip to it in milliseconds.
+
+The same trouble on every screen points to the source or to the server's computer; trouble on one screen only, to that device or to its Wi-Fi.
+
+**Delay on the screens** sets how long every screen holds a live picture before showing it: 40, 80, 120 (the default) or 250 ms. Shorter reacts faster; longer rides over Wi-Fi trouble, because a lost packet has time to be sent again. It applies at once and to all screens, so neighbours stay aligned. Measured on one computer, from the NDI sender to the picture on a page: about 80 ms at 40, 160 ms at 120, 290 ms at 250.
+
+What helps most, in this order:
+
+1. **The server on cable**, and the screens on 5 GHz Wi-Fi, on an access point that serves nothing else. Ten screens at 4 Mbit/s are 40 Mbit/s of video that tolerates no delay.
+2. **A sender that keeps its frame rate.** A TouchDesigner project that announces 60 pictures per second and delivers 45 is shown as it comes, unevenly. Lower the project's rate to one it holds (30 is fine on phones), or lighten the project.
+3. **No more pixels than the screens show.** 1280×720 at the same bitrate arrives sharper and costs every phone less than 1920×1080.
+4. **Another computer for the sender**, when the server's computer is also the one that renders: rendering, the NDI encoding and the H.264 encoding then compete.
 
 ### From another computer
 
@@ -463,7 +482,7 @@ Environment variables, set before `npm start` (in the desktop app: only the port
 | `FFMPEG` | path to ffmpeg | the app's own, then automatic search |
 | `NDI_LIB` | path to the NDI library (`Processing.NDI.Lib.x64.dll`, `libndi.dylib`, `libndi.so.6`) | automatic search, as ArtLux |
 | `FFMPEG_ENCODER` | encoder for the test pattern | libx264, 2 Mbit/s |
-| `NDI_ENCODER` | encoder for NDI (ffmpeg options) | `h264_videotoolbox` on a Mac, libx264 elsewhere, 4 Mbit/s |
+| `NDI_ENCODER` | encoder for NDI (ffmpeg options, without `-g`) | `h264_videotoolbox` on a Mac, libx264 elsewhere, 4 Mbit/s |
 | `RTC_MIN_PORT`, `RTC_MAX_PORT` | WebRTC ports | 40000–40999 |
 | `MAX_UPLOAD_MB` | maximum size of an uploaded video | 4096 |
 | `DATA_DIR` | folder for videos, state and configurations | `./data` |
@@ -484,6 +503,8 @@ Environment variables, set before `npm start` (in the desktop app: only the port
 | No NDI source in the list | same as above; on a Mac, the local network permission ("Desktop app", "First launch") |
 | Live source stuck on "waiting for the stream" | the tool receives nothing: source stopped |
 | Live source is "live" but screens are black | try the test pattern; then check Profile Baseline, B-Frames 0, Keyframe Interval |
+| Live picture stutters or freezes for a moment | the **Live sources** section says where: see "Smooth and reactive live video" in the NDI section |
+| Live picture reacts late | lower **Delay on the screens** in the **Live sources** section |
 | "No video link to the server (firewall?)" | allow `mediasoup-worker` in the server's firewall; check the **Server address** |
 | "mediasoup-client missing" on a screen | run `npm run build` |
 | "This device cannot play H.264 over WebRTC" | browser without an H.264 decoder; try an up-to-date Chrome or Safari |
@@ -539,7 +560,7 @@ Main API (JSON; POST requests must carry `content-type: application/json`):
 | `GET /events` | live state stream (Server-Sent Events) |
 | `POST /api/screens` `{count}` | add screens |
 | `POST /api/screens/<id>` `{name, rect, source, fit, rotate}` | change a screen |
-| `POST /api/settings` `{mode, mosaicSource, loop, identify, host, restart}` | playback settings |
+| `POST /api/settings` `{mode, mosaicSource, loop, liveDelay, identify, host, restart}` | playback settings (`liveDelay`: 40, 80, 120 or 250 ms) |
 | `PUT /api/media/<name>` | upload a video (raw body) |
 | `POST /api/live` `{name, kind, url, ndiName}` | declare a live source (`kind`: `stream`, `ndi`, `test`) |
 | `GET /api/ndi/sources` | NDI sources seen from the server: `{sources: [...]}`, with `error` if NDI is unavailable |

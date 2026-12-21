@@ -8,7 +8,7 @@
 
   var SILENCE_MS = 40000;               // the server says something at least every 15 s
   var FETCH_MS = 8000;
-  var LIVE_BUFFER_MS = 120;             // same small buffer everywhere: neighbouring screens stay aligned
+  var liveDelay = 120;                  // same small buffer everywhere: neighbouring screens stay aligned
 
   // fetch with a time limit: a request started during a Wi-Fi drop does not hang forever.
   function request(url, options) {
@@ -72,6 +72,20 @@
     setInterval(function () { if (Date.now() - Frag.lastMessageAt > SILENCE_MS) open(); }, 5000);
   };
   Frag.reopen = function () { if (query && Date.now() - Frag.lastMessageAt > 3000) open(); };
+
+  // How long a live picture is held before it is shown (ms), chosen in the admin for all screens.
+  // It changes on the fly: no reconnection.
+  function applyDelay(consumer) {
+    try {                                // older browsers know this setting under another name, in seconds
+      if ('jitterBufferTarget' in consumer.rtpReceiver) consumer.rtpReceiver.jitterBufferTarget = liveDelay;
+      else consumer.rtpReceiver.playoutDelayHint = liveDelay / 1000;
+    } catch (e) { /* browser without this setting */ }
+  }
+  Frag.setLiveDelay = function (ms) {
+    if (!(ms > 0) || ms === liveDelay) return;
+    liveDelay = ms;
+    players.forEach(function (p) { if (p.consumer) applyDelay(p.consumer); });
+  };
 
   Frag.sameSource = function (a, b) {
     if (!a || !b) return !a && !b;
@@ -263,7 +277,7 @@
       var consumer = await t.consume(c);
       if (stale() || this.transport !== t) { try { consumer.close(); } catch (e) { /* nothing */ } return; }
       this.consumer = consumer;
-      try { consumer.rtpReceiver.jitterBufferTarget = LIVE_BUFFER_MS; } catch (e) { /* browser without this setting */ }
+      applyDelay(consumer);
       v.srcObject = new MediaStream([consumer.track]);
       await Frag.post('/api/rtc/resume', { consumerId: c.id });
       if (stale()) return;
@@ -312,7 +326,11 @@
   // Files and playlists: every page aligns its position on the server clock.
   Player.prototype.tick = function () {
     var self = this, s = this.source;
-    if (!s || s.type === 'live') return;
+    if (!s) return;
+    if (s.type === 'live') {             // a phone pauses the video by itself (call, lock screen, low power): start it again
+      if (this.video.srcObject && this.video.paused) this.video.play().catch(noop);
+      return;
+    }
     var items = this.items(), n = items.length;
     if (!n) return;
     var elapsed = Math.max(0, (Frag.now() - this.startedAt) / 1000);

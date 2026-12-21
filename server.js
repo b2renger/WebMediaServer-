@@ -53,7 +53,10 @@ const rotateOr = (v, d) => {
   const r = ((Math.round(n) % 360) + 360) % 360;
   return r % 90 ? d : r;
 };
-const EMPTY = { mode: 'mosaic', loop: true, mosaicSource: null, startedAt: Date.now(), identify: false, host: '', configName: '', screens: [], live: [], playlists: [], durations: {}, nextScreen: 1, nextLive: 1, nextPlaylist: 1 };
+// liveDelay: how long (ms) every screen holds a live picture before showing it. Longer rides over Wi-Fi
+// trouble, shorter reacts faster; one value for all, so neighbouring screens stay aligned.
+const LIVE_DELAYS = [40, 80, 120, 250];
+const EMPTY = { mode: 'mosaic', loop: true, liveDelay: 120, mosaicSource: null, startedAt: Date.now(), identify: false, host: '', configName: '', screens: [], live: [], playlists: [], durations: {}, nextScreen: 1, nextLive: 1, nextPlaylist: 1 };
 async function readState(file) {
   const saved = JSON.parse(await fsp.readFile(file, 'utf8'));
   if (!saved || !Array.isArray(saved.screens) || !Array.isArray(saved.live)) throw new Error('unexpected content');
@@ -146,7 +149,7 @@ function adminView() {
   const online = {};
   for (const c of clients.values()) if (c.screenId) online[c.screenId] = (online[c.screenId] || 0) + 1;
   return {
-    mode: state.mode, loop: state.loop, mosaicSource: resolve(state.mosaicSource), startedAt: state.startedAt, identify: state.identify,
+    mode: state.mode, loop: state.loop, liveDelay: state.liveDelay, mosaicSource: resolve(state.mosaicSource), startedAt: state.startedAt, identify: state.identify,
     playlists: state.playlists, durations: state.durations, configs, configName: state.configName,
     osc: { port: OSC_PORT, active: osc.active, why: osc.why, from: OSC_FROM, log: osc.log },
     baseUrl: baseUrl(), host: hostIp(), addresses: addresses(), hostLocked: !!(process.env.BASE_URL || process.env.HOST_IP),
@@ -156,6 +159,8 @@ function adminView() {
     tools: live ? { checking: live.checking, ffmpeg: live.tools.ffmpeg && { from: live.tools.ffmpeg.from, version: live.tools.ffmpeg.version }, ndi: live.tools.ndi } : null,
     platform: process.platform, desktop: !!process.env.FS_DESKTOP,
     rtc: live ? live.counts().transports : 0,
+    // How live video is getting through: per source, and per page receiving one (screen 0: an admin page's preview).
+    health: live ? { sources: live.health().sources, pages: live.health().pages.map(({ cid, ...p }) => ({ screen: clients.get(cid)?.screenId || 0, ...p })) } : null,
     screens: state.screens.map((s) => ({ ...s, source: resolve(s.source), online: online[s.id] || 0, err: online[s.id] ? screenErr.get(s.id) || '' : '' })),
     live: state.live.map((l) => ({ ...l, url: maskUrl(l.url || ''), ...(live ? live.info(l.id) : { status: 'unavailable', gen: 0 }) })),
   };
@@ -167,7 +172,7 @@ function screenView(id) {
   if (!s) return { unknown: true, identify: state.identify };
   return {
     // t0: this screen was given its own start time (playback cued over OSC for it alone).
-    mode: state.mode, loop: state.loop, identify: state.identify, startedAt: Math.max(state.startedAt, s.t0 || 0), rect: s.rect, fit: s.fit || 'fill', rotate: s.rotate || 0,
+    mode: state.mode, loop: state.loop, liveDelay: state.liveDelay, identify: state.identify, startedAt: Math.max(state.startedAt, s.t0 || 0), rect: s.rect, fit: s.fit || 'fill', rotate: s.rotate || 0,
     source: resolve(state.mode === 'mosaic' ? state.mosaicSource : s.source),
   };
 }
@@ -624,6 +629,7 @@ async function route(req, res) {
     if (b.mode === 'mosaic' || b.mode === 'solo') state.mode = b.mode;
     if ('identify' in b) state.identify = !!b.identify;
     if ('loop' in b) state.loop = !!b.loop;
+    if (LIVE_DELAYS.includes(b.liveDelay)) state.liveDelay = b.liveDelay;
     if (typeof b.host === 'string' && addresses().includes(b.host)) state.host = b.host;
     if (b.restart) state.startedAt = Date.now();   // restart every video in sync
     changed(); return json(res, {});

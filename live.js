@@ -24,10 +24,12 @@ const BUNDLED_FFMPEG = path.join(HERE, 'bin', process.platform === 'win32' ? 'ff
 const FFMPEG_ENCODER = process.env.FFMPEG_ENCODER ||
   '-c:v libx264 -preset veryfast -tune zerolatency -profile:v baseline -pix_fmt yuv420p -g 30 -bf 0 -b:v 2M';
 // NDI: on a Mac, Apple's encoder (VideoToolbox; allow_sw lets it fall back to software where there is no
-// hardware encoder, as on virtual machines).
+// hardware encoder, as on virtual machines). No -g here: ndi.js sets one keyframe per second at the source's
+// own rate. x264: no extra keyframes on scene changes (a busy picture got three a second, each one a burst
+// of packets for every screen at once), and a ceiling on the bitrate so that no picture can be a huge burst.
 const NDI_ENCODER = process.env.NDI_ENCODER || (IS_MAC
-  ? '-c:v h264_videotoolbox -realtime 1 -allow_sw 1 -profile:v baseline -pix_fmt yuv420p -g 30 -bf 0 -b:v 4M'
-  : '-c:v libx264 -preset veryfast -tune zerolatency -profile:v baseline -pix_fmt yuv420p -g 30 -bf 0 -b:v 4M');
+  ? '-c:v h264_videotoolbox -realtime 1 -allow_sw 1 -profile:v baseline -pix_fmt yuv420p -bf 0 -b:v 4M'
+  : '-c:v libx264 -preset veryfast -tune zerolatency -profile:v baseline -pix_fmt yuv420p -bf 0 -sc_threshold 0 -b:v 4M -maxrate 4M -bufsize 2M');
 
 // What the server announces to browsers. The real profile of the stream may differ (TouchDesigner
 // in Main or High, VideoToolbox): decoders play what actually arrives.
@@ -42,6 +44,10 @@ const NO_DATA_MS = 20000;     // tool running but no picture received: relaunch 
 const STALL_MS = 8000;        // the stream was flowing, then froze: relaunch
 const POLL_MS = 2000;
 const ICE_NEW_MS = 30000;     // WebRTC transport created but never connected: close it
+// Room for the packets ffmpeg sends in one go (a keyframe is dozens of them). With the system's default
+// (64 KB on Windows) packets were lost before mediasoup while it was busy serving ten screens, and a packet
+// lost there is a picture frozen on every screen until the next keyframe.
+const INGEST_BUFFER = 2 * 1024 * 1024;
 
 // Accepted NDI source names, as NDI lists them: "MACHINE (Name)". The name goes to the NDI library as a plain
 // string, never through a command line that is parsed again: anything printable is fine ("ArtLux — Surface 1").
@@ -182,9 +188,11 @@ export async function createLive({ fallbackIp, isClient, onChange }) {
     if (s.transport) s.transport.close();   // also closes the producer and the pages' consumers
     s.transport = s.producer = null;
     s.gotData = false; s.statsWork = false; s.lastBytes = -1;
-    const transport = await router.createPlainTransport({
-      listenInfo: { protocol: 'udp', ip: '127.0.0.1' }, rtcpMux: false, comedia: true,
+    const plain = (extra) => router.createPlainTransport({
+      listenInfo: { protocol: 'udp', ip: '127.0.0.1', ...extra }, rtcpMux: false, comedia: true,
     });
+    // A system that refuses this buffer size still gets its live source, with the default size.
+    const transport = await plain({ recvBufferSize: INGEST_BUFFER }).catch(() => plain());
     let producer;
     const ssrc = ssrcSeq++;
     try {
@@ -254,9 +262,14 @@ export async function createLive({ fallbackIp, isClient, onChange }) {
     s.proc.kill();
   }
 
-  // Watchdog: a running tool that sends nothing, or a stream that freezes.
+  // Watchdog: a running tool that sends nothing, or a stream that freezes. It also takes the measurements
+  // the admin shows (health): they tell a problem at the source from one on the way to a given screen.
+  //   sources: { id, kbps, lost }           lost: packets that never reached mediasoup, since the source started
+  //   pages:   { cid, lost, stalls, rtt }   lost: % of packets the page reported missing since it connected;
+  //            stalls: times the page asked for a keyframe (its picture was stuck until the next one); rtt in ms
+  let health = { sources: [], pages: [] }, healthText = '';
   const watchdog = setInterval(async () => {
-    const now = Date.now();
+    const now = Date.now(), found = { sources: [], pages: [] };
     for (const s of [...sources.values()]) {
       if (!s.proc || s.stopped) continue;
       if (!s.gotData) {
@@ -264,9 +277,10 @@ export async function createLive({ fallbackIp, isClient, onChange }) {
         continue;
       }
       const producer = s.producer;
-      let bytes = null;
-      try { const st = await producer.getStats(); if (st && st[0] && typeof st[0].byteCount === 'number') bytes = st[0].byteCount; } catch {}
+      let bytes = null, st = null;
+      try { st = (await producer.getStats())[0]; if (st && typeof st.byteCount === 'number') bytes = st.byteCount; } catch {}
       if (s.producer !== producer || bytes === null) continue;
+      found.sources.push({ id: s.src.id, kbps: Math.round((st.bitrate || 0) / 1000), lost: st.packetsLost || 0 });
       if (bytes !== s.lastBytes) {
         if (s.lastBytes >= 0) s.statsWork = true;     // the counter was seen moving: the measurement can be trusted
         s.lastBytes = bytes; s.lastProgress = now;
@@ -274,6 +288,20 @@ export async function createLive({ fallbackIp, isClient, onChange }) {
         restart(s, 'stream interrupted');
       }
     }
+    for (const t of [...transports.values()]) {
+      for (const c of [...t.consumers]) {
+        let o = null;
+        try { o = (await c.getStats()).find((x) => x.type === 'outbound-rtp'); } catch {}
+        if (!o || !o.packetCount) continue;
+        found.pages.push({
+          cid: t.cid, lost: Math.round(Math.max(0, o.packetsLost || 0) / o.packetCount * 1000) / 10,
+          stalls: o.pliCount || 0, rtt: Math.round(o.roundTripTime || 0),
+        });
+      }
+    }
+    const text = JSON.stringify(found);
+    health = found;
+    if (text !== healthText) { healthText = text; onChange(); }
   }, POLL_MS);
   watchdog.unref();
 
@@ -370,6 +398,7 @@ export async function createLive({ fallbackIp, isClient, onChange }) {
     recheck, start, stop, shutdown,
     info: (id) => { const s = sources.get(id); return s ? { status: s.status, gen: s.gen } : { status: 'stopped', gen: 0 }; },
     counts: () => ({ transports: transports.size, consumers: consumers.size }),
+    health: () => health,
     rpc: (action, body, clientIp) => {
       if (!Object.hasOwn(rpc, action)) throw err(404, 'unknown action');
       return rpc[action](body || {}, clientIp);

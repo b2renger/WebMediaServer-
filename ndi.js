@@ -121,7 +121,7 @@ async function ingest(opts) {
   });
   if (!recv) throw new Error('NDI could not create a receiver');
   const frame = koffi.alloc(ndi.VideoFrame, 1);
-  let ff = null, shape = '', blocked = false, frames = 0, stopping = false;
+  let ff = null, shape = '', busy = false, buf = null, frames = 0, stopping = false;
   const started = Date.now();
 
   const stop = (code, why) => {
@@ -142,32 +142,41 @@ async function ingest(opts) {
     let w = f.xres, h = f.yres;
     if (w > MAX_W || h > MAX_H) { const k = Math.min(MAX_W / w, MAX_H / h); w = Math.round(w * k); h = Math.round(h * k); }
     w -= w % 2; h -= h % 2;                       // H.264 in 4:2:0 wants even sizes
-    const rate = f.frame_rate_N > 0 && f.frame_rate_D > 0 ? `${f.frame_rate_N}/${f.frame_rate_D}` : '30';
+    const known = f.frame_rate_N > 0 && f.frame_rate_D > 0;
+    const rate = known ? `${f.frame_rate_N}/${f.frame_rate_D}` : '30';
     const scale = w !== f.xres || h !== f.yres ? ['-vf', `scale=${w}:${h}`] : [];
+    // One keyframe per second at the source's own rate (60 pictures at 60 per second), unless the encoder
+    // options say otherwise: twice as many keyframes at 60 pictures per second would be twice the bursts.
+    const gop = opts.encoder.includes('-g') ? [] : ['-g', String(Math.min(120, Math.max(1, Math.round(known ? f.frame_rate_N / f.frame_rate_D : 30))))];
+    // Pictures are timed by their arrival. vfr: a sender that delivers fewer pictures than it announces
+    // (TouchDesigner under load: 60 announced, 50 sent) is encoded as it comes; ffmpeg's default would fill
+    // the gaps with repeated pictures, which shows as a stutter and costs encoding time and bitrate.
     ff = spawn(opts.ffmpeg, ['-hide_banner', '-loglevel', 'warning',
       '-f', 'rawvideo', '-pix_fmt', fmt.pix, '-s', `${f.xres}x${f.yres}`, '-framerate', rate, '-use_wallclock_as_timestamps', '1', '-i', 'pipe:0',
-      '-an', ...scale, ...opts.encoder, ...opts.out], { stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true });
+      '-an', ...scale, '-fps_mode', 'vfr', ...opts.encoder, ...gop, ...opts.out], { stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true });
     ff.on('error', (e) => stop(1, e.code === 'ENOENT' ? 'ffmpeg not found on the server' : e.message));
     ff.on('exit', () => stop(1));             // ffmpeg's own last line, on the shared stderr, says why
     ff.stdin.on('error', () => {});
-    ff.stdin.on('drain', () => { blocked = false; });
   }
 
   // One picture: copied out of NDI's buffer (row by row when NDI pads its lines), then handed to ffmpeg.
-  // While ffmpeg is still busy with the previous ones, pictures are dropped rather than queued: no growing delay.
+  // While ffmpeg is still busy with the previous one, pictures are dropped rather than queued: no growing delay.
+  // So one buffer is enough, reused for every picture: a new one each time (4 MB, 60 times a second in 1080p)
+  // would keep the garbage collector busy, and its pauses show as late pictures.
   function deliver(f) {
     const fmt = FORMATS.get(f.FourCC >>> 0);
     if (!fmt) return stop(3, `unsupported NDI picture format (FourCC 0x${(f.FourCC >>> 0).toString(16)})`);
     const now = `${f.xres}x${f.yres} ${fmt.pix}`;
     if (!ff) { shape = now; startFfmpeg(f, fmt); }
     else if (now !== shape) return stop(3, `the NDI picture changed (${shape} -> ${now})`);
-    if (blocked) return;
+    if (busy) return;
     const row = f.xres * fmt.bpp, stride = f.line_stride_in_bytes || row;
     const src = new Uint8Array(koffi.view(f.p_data, stride * f.yres));
-    let buf;
-    if (stride === row) buf = Buffer.from(src);
-    else { buf = Buffer.allocUnsafe(row * f.yres); for (let y = 0; y < f.yres; y++) buf.set(src.subarray(y * stride, y * stride + row), y * row); }
-    if (!ff.stdin.write(buf)) blocked = true;
+    buf ||= Buffer.allocUnsafe(row * f.yres);     // the picture size never changes while this process runs
+    if (stride === row) buf.set(src);
+    else for (let y = 0; y < f.yres; y++) buf.set(src.subarray(y * stride, y * stride + row), y * row);
+    busy = true;
+    ff.stdin.write(buf, () => { busy = false; });   // called once ffmpeg has taken the whole picture
   }
 
   // Each capture runs on koffi's worker thread: the event loop stays free to feed ffmpeg.

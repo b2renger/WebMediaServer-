@@ -127,6 +127,16 @@
     <p class="dim" id="kindNote"></p>
     <div class="list" id="live"></div>
     <p class="dim" id="liveNote"></p>
+    <div class="row" id="delayWrap">
+      <label>Delay on the screens <select id="liveDelay" aria-label="How long screens hold a live picture before showing it">
+        <option value="40">40 ms: most reactive</option><option value="80">80 ms</option><option value="120">120 ms: balanced</option><option value="250">250 ms: smoothest</option>
+      </select></label>
+      <span class="dim" style="flex: 1 1 300px">Every screen holds live pictures this long before showing them. Shorter reacts faster; longer rides over Wi-Fi trouble. It applies at once, to all screens.</span>
+    </div>
+    <div id="healthWrap" style="margin-top: 10px" hidden>
+      <div class="list" id="health" style="gap: 2px"></div>
+      <p class="dim">Lost: packets a screen reported missing (Wi-Fi), most of them sent again in time. Stalls: times its picture stayed stuck until the next keyframe, one second at most. The same trouble on every screen points to the source or to this computer; on one screen only, to that device or its Wi-Fi.</p>
+    </div>
   </section>
 
   <section id="setupSection">
@@ -239,6 +249,9 @@ function render() {
   for (const r of document.getElementsByName('mode')) r.checked = r.value === mode;
   $('identify').checked = cur('identify');
   $('loop').checked = cur('loop');
+  $('delayWrap').hidden = !st.liveAvailable;
+  if (document.activeElement !== $('liveDelay')) $('liveDelay').value = cur('liveDelay');
+  Frag.setLiveDelay(cur('liveDelay'));
   $('mosaicWrap').hidden = $('stageSection').hidden = mode !== 'mosaic';
   if (document.activeElement !== $('mosaicSource')) sourceOptions($('mosaicSource'), enc(st.mosaicSource));
   player.set(mode === 'mosaic' ? st.mosaicSource : null, st.startedAt, st.loop);
@@ -346,6 +359,19 @@ function render() {
     del.onclick = () => confirm(`Delete live source ${l.name}?`) && call('/api/live/' + l.id, null, 'DELETE');
     return el('div', { className: 'item' }, el('span', { className: 'grow' }, el('b', { textContent: l.name }), ` · ${l.kind === 'ndi' ? l.ndiName : l.kind === 'stream' ? l.url : 'test pattern'} `, el('span', { className: 'dim', textContent: '· ' + l.status })), del);
   }));
+
+  // How live video is getting through, measured by the server every two seconds.
+  const h = st.health || { sources: [], pages: [] };
+  $('healthWrap').hidden = !h.sources.length && !h.pages.length;
+  list('health', [h, st.live.map((l) => l.name), st.screens.map((s) => s.name)], () => [
+    ...h.sources.map((x) => el('div', { className: x.lost ? 'warn' : 'dim',
+      textContent: `${(st.live.find((l) => l.id === x.id) || {}).name || 'Source'}: ${(x.kbps / 1000).toFixed(1)} Mbit/s` + (x.lost ? ` · ⚠ ${x.lost} packets lost on this computer, before the screens` : ' · nothing lost on this computer') })),
+    ...[...h.pages].sort((a, b) => a.screen - b.screen).map((x) => {
+      const sc = st.screens.find((s) => s.id === x.screen);
+      return el('div', { className: x.lost >= 2 ? 'warn' : 'dim',
+        textContent: `${x.screen ? `Screen ${x.screen}${sc && sc.name ? ` (${sc.name})` : ''}` : 'Admin preview'}: ${x.lost.toFixed(1)} % lost · ${x.stalls} stall${x.stalls === 1 ? '' : 's'} · ${x.rtt} ms` });
+    }),
+  ]);
 }
 
 // ---------- live sources and setup ----------
@@ -544,6 +570,7 @@ $('mosaicSource').onchange = (e) => call('/api/settings', { mosaicSource: dec(e.
 $('restart').onclick = () => call('/api/settings', { restart: true });
 $('identify').onchange = (e) => setting('identify', e.target.checked);
 $('loop').onchange = (e) => setting('loop', e.target.checked);
+$('liveDelay').onchange = (e) => setting('liveDelay', +e.target.value);
 $('addPl').onclick = async () => { if (await call('/api/playlists', { name: $('plName').value })) $('plName').value = ''; };
 $('saveCfg').onclick = async () => {
   const name = $('cfgName').value.trim();

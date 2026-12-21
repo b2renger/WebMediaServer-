@@ -81,6 +81,7 @@ function place(v) {
 function render() {
   if (!st) return;
   var source = st.unknown ? null : st.source;
+  Frag.setLiveDelay(st.liveDelay);
   player.set(source, st.startedAt || 0, st.loop);
   layout();
   var shown = err && Date.now() - errSince > ERR_DELAY ? err : '';
